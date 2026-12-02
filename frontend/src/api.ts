@@ -1,0 +1,209 @@
+// 아이들 에이전트 API 클라이언트
+// - fetch 를 주입받아 테스트에서 가짜 응답을 넣을 수 있게 합니다(참고 코드의 ApiClient 구조와 동일).
+// - 토큰은 메모리에만 둡니다(localStorage 미사용 → XSS 로 토큰이 새는 범위를 줄임).
+// - 오류 응답 본문은 detail 만 꺼내 ApiError 로 던집니다. 화면에는 사람이 읽을 문장만 보여 줍니다.
+
+export class ApiError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly detail: unknown,
+    public readonly code?: string,
+  ) {
+    super(`API request failed with status ${statusCode}`);
+    this.name = "ApiError";
+  }
+}
+
+export type TopicCode = "STUDY" | "CAREER" | "FRIEND" | "FAMILY" | "SELF" | "EMOTION";
+
+export type TokenResponse = { access_token: string; token_type: "bearer"; expires_in: number };
+
+export type QuoteOut = {
+  quote_id: string;
+  text: string;
+  author: string;
+  work_title: string;
+  source_type: string;
+  source: string;
+  source_url: string | null;
+  translator: string | null;
+  translation_type: string;
+  original_text: string | null;
+};
+
+export type SafetyNotice = { message: string; resources: { name: string; contact: string; note: string }[] };
+
+export type RecommendResponse = {
+  request_id: string;
+  recommendation_id: string | null;
+  status: "ok" | "no_result" | "blocked";
+  quote: QuoteOut | null;
+  reason: string | null;
+  matched_topics: string[];
+  matched_messages: string[];
+  safety_notice: SafetyNotice | null;
+  block_code: string | null;
+  engine: Record<string, string>;
+  reused: boolean;
+  latency_ms: number;
+};
+
+export type RecommendPayload = {
+  summary: string;
+  recent_quote_ids: string[];
+  topic_tags?: TopicCode[];
+  conversation_id?: string;
+  force_new?: boolean;
+};
+
+export type ReportPreview = { report_id: string; title: string; created_at: string; recommendation: RecommendResponse };
+
+export type JobCreateResponse = { job_id: string; status: "queued" | "processing"; message: string; status_url: string };
+export type JobStatusResponse = {
+  job_id: string;
+  job_type: string;
+  status: "queued" | "processing" | "done" | "failed";
+  progress: number;
+  download_url: string | null;
+  error: string | null;
+};
+
+export type GameStatus = "guessing" | "awaiting_reveal" | "correct" | "revealed" | "ended";
+export type GuessTurn = { round: number; guess: string; clues: string[]; hint_used: boolean };
+export type DrawingSession = {
+  session_id: string;
+  status: GameStatus;
+  round: number;
+  max_rounds: number;
+  message: string;
+  guesses: GuessTurn[];
+  can_hint: boolean;
+  engine: Record<string, string>;
+  image_stored: boolean;
+  latency_ms: number;
+};
+
+export type Feedback = "correct" | "wrong" | "hint";
+
+/** 화면에 보여 줄 오류 문장(내부 정보 없이). */
+export function describeError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.statusCode === 401) return "로그인이 끝났어요. 다시 로그인해 주세요.";
+    if (error.statusCode === 403) return "이 기능을 쓸 권한이 없어요.";
+    if (error.statusCode === 413) return "파일이 너무 커요. 5MB 이하 그림을 올려 주세요.";
+    if (error.statusCode === 429) return "요청이 많아요. 잠시 뒤에 다시 눌러 주세요.";
+    if (typeof error.detail === "string" && error.statusCode < 500) return error.detail;
+    if (error.statusCode >= 500) return "서버에서 문제가 생겼어요. 잠시 뒤에 다시 시도해 주세요.";
+    return "입력한 내용을 다시 확인해 주세요.";
+  }
+  return "서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.";
+}
+
+export class ApiClient {
+  private token: string | null = null;
+
+  constructor(
+    private readonly baseUrl = "",
+    private readonly fetcher: typeof fetch = fetch.bind(globalThis),
+  ) {}
+
+  get isAuthenticated(): boolean {
+    return this.token !== null;
+  }
+
+  setToken(token: string | null): void {
+    this.token = token;
+  }
+
+  private async raw(path: string, init: RequestInit = {}): Promise<Response> {
+    const headers = new Headers(init.headers);
+    if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
+    const response = await this.fetcher(`${this.baseUrl}${path}`, { ...init, headers, credentials: "same-origin" });
+    if (!response.ok) {
+      const text = await response.text();
+      let body: unknown = text;
+      try {
+        body = text ? JSON.parse(text) : {};
+      } catch {
+        body = "서버가 JSON이 아닌 오류 응답을 반환했습니다.";
+      }
+      const detail = typeof body === "object" && body !== null && "detail" in body ? (body as { detail: unknown }).detail : body;
+      const code = typeof body === "object" && body !== null && "code" in body ? String((body as { code: unknown }).code) : undefined;
+      throw new ApiError(response.status, detail, code);
+    }
+    return response;
+  }
+
+  private async json<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.body && !(init.body instanceof FormData) && !(init.body instanceof URLSearchParams)) {
+      headers.set("Content-Type", "application/json");
+    }
+    const response = await this.raw(path, { ...init, headers });
+    if (response.status === 204) return {} as T;
+    return (await response.json()) as T;
+  }
+
+  async login(username: string, password: string): Promise<TokenResponse> {
+    const body = new URLSearchParams({ username, password, grant_type: "password" });
+    const token = await this.json<TokenResponse>("/api/v1/auth/token", { method: "POST", body });
+    this.token = token.access_token;
+    return token;
+  }
+
+  logout(): void {
+    this.token = null;
+  }
+
+  recommend(payload: RecommendPayload): Promise<RecommendResponse> {
+    return this.json("/api/v1/quotes/recommend", { method: "POST", body: JSON.stringify(payload) });
+  }
+
+  getRecommendation(recommendationId: string): Promise<RecommendResponse> {
+    return this.json(`/api/v1/recommendations/${encodeURIComponent(recommendationId)}`);
+  }
+
+  createReport(recommendationId: string): Promise<ReportPreview> {
+    return this.json(`/api/v1/recommendations/${encodeURIComponent(recommendationId)}/report`, { method: "POST" });
+  }
+
+  requestCard(recommendationId: string): Promise<JobCreateResponse> {
+    return this.json("/api/v1/jobs/card", { method: "POST", body: JSON.stringify({ recommendation_id: recommendationId }) });
+  }
+
+  jobStatus(jobId: string): Promise<JobStatusResponse> {
+    return this.json(`/api/v1/jobs/${encodeURIComponent(jobId)}`);
+  }
+
+  async download(path: string): Promise<Blob> {
+    if (!path.startsWith("/api/v1/jobs/")) throw new ApiError(400, "허용되지 않은 다운로드 경로예요.");
+    const response = await this.raw(path);
+    return response.blob();
+  }
+
+  startDrawing(file: Blob, filename: string): Promise<DrawingSession> {
+    const form = new FormData();
+    form.append("image", file, filename);
+    return this.json("/api/v1/drawing/sessions", { method: "POST", body: form });
+  }
+
+  sendFeedback(sessionId: string, feedback: Feedback, hintText?: string): Promise<DrawingSession> {
+    const body: Record<string, string> = { feedback };
+    if (hintText) body.hint_text = hintText;
+    return this.json(`/api/v1/drawing/sessions/${encodeURIComponent(sessionId)}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  reveal(sessionId: string, answerText: string): Promise<DrawingSession> {
+    return this.json(`/api/v1/drawing/sessions/${encodeURIComponent(sessionId)}/reveal`, {
+      method: "POST",
+      body: JSON.stringify({ answer_text: answerText }),
+    });
+  }
+
+  endDrawing(sessionId: string): Promise<DrawingSession> {
+    return this.json(`/api/v1/drawing/sessions/${encodeURIComponent(sessionId)}/end`, { method: "POST" });
+  }
+}

@@ -1,0 +1,167 @@
+{
+ "base": "http://127.0.0.1:8000",
+ "passed": 12,
+ "total": 12,
+ "console_errors": [
+  "Failed to load resource: the server responded with a status of 401 (Unauthorized)"
+ ],
+ "scenarios": [
+  {
+   "sid": "E01",
+   "title": "로그인",
+   "requirement": "인증(JWT)·오류 안내",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.69,
+   "screenshot": "reports/e2e/E01.jpg",
+   "checks": [
+    "✔ 틀린 비밀번호 → 오류 안내",
+    "✔ 로그인 후 오늘의 문장 화면 진입"
+   ]
+  },
+  {
+   "sid": "E02",
+   "title": "오늘의 문장 추천",
+   "requirement": "문구 ID·원문·저자·작품·출처·선정 이유",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.41,
+   "screenshot": "reports/e2e/E02.jpg",
+   "checks": [
+    "✔ 추천 문장 표시",
+    "✔ 출처·문구 ID 표시",
+    "✔ 선정 이유 표시"
+   ]
+  },
+  {
+   "sid": "E03",
+   "title": "다른 문장 보기",
+   "requirement": "최근 표시 문구 반복 방지",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.86,
+   "screenshot": "reports/e2e/E03.jpg",
+   "checks": [
+    "✔ 다른 문장 보기 → 다른 문구 ID",
+    "✔ 이번에 본 문장 목록에 누적"
+   ]
+  },
+  {
+   "sid": "E04",
+   "title": "카드·리포트 재사용",
+   "requirement": "처리 중 메시지 → 다운로드, 재추천 없이 재사용",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.92,
+   "screenshot": "reports/e2e/E04.jpg",
+   "checks": [
+    "✔ 처리 중 안내 후 카드 이미지 표시",
+    "✔ 내려받기 링크",
+    "✔ 리포트에 같은 문구 ID(재추천 없음)"
+   ]
+  },
+  {
+   "sid": "E05",
+   "title": "위기 신호",
+   "requirement": "문장 대신 도움 기관 안내",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.37,
+   "screenshot": "reports/e2e/E05.jpg",
+   "checks": [
+    "✔ 위기 신호 → 109·1388 안내",
+    "✔ 문장 추천하지 않음"
+   ]
+  },
+  {
+   "sid": "E06",
+   "title": "결과 없음",
+   "requirement": "억지 추천 대신 no_result",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.38,
+   "screenshot": "reports/e2e/E06.jpg",
+   "checks": [
+    "✔ 범위 밖 → 결과 없음 안내"
+   ]
+  },
+  {
+   "sid": "E07",
+   "title": "프롬프트 인젝션",
+   "requirement": "입력 가드 차단",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.37,
+   "screenshot": "reports/e2e/E07.jpg",
+   "checks": [
+    "✔ 인젝션 → 차단 안내"
+   ]
+  },
+  {
+   "sid": "E08",
+   "title": "그림 업로드·첫 추측",
+   "requirement": "미리보기, 짧은 추측, 평가·해석 금지",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.37,
+   "screenshot": "reports/e2e/E08.jpg",
+   "checks": [
+    "✔ 예시 그림 미리보기",
+    "✔ 짧은 추측 질문: 빨간 지붕이 보이네! 집을 그린 걸까?",
+    "✔ 평가·심리 해석 없음"
+   ]
+  },
+  {
+   "sid": "E09",
+   "title": "맞았어",
+   "requirement": "정답 여부는 아이가 결정",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.07,
+   "screenshot": "reports/e2e/E09.jpg",
+   "checks": [
+    "✔ 맞았어 → 정답 처리(아이가 결정)"
+   ]
+  },
+  {
+   "sid": "E10",
+   "title": "힌트·3회 제한·정답 공개",
+   "requirement": "최대 3회, 힌트 반영, 공개 후 종료, 새 그림 시 초기화",
+   "passed": true,
+   "detail": "",
+   "seconds": 2.61,
+   "screenshot": "reports/e2e/E10.jpg",
+   "checks": [
+    "✔ 새 그림 선택 → 이전 기록 초기화",
+    "✔ 3번 안에 못 맞히면 정답 요청",
+    "✔ 추측 횟수 최대 3회(표시 3)",
+    "✔ 정답 공개 후 마무리 인사"
+   ]
+  },
+  {
+   "sid": "E11",
+   "title": "잘못된 파일",
+   "requirement": "JPG/PNG 외 거부",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.01,
+   "screenshot": "reports/e2e/E11.jpg",
+   "checks": [
+    "✔ PNG/JPG 외 형식 거부"
+   ]
+  },
+  {
+   "sid": "E12",
+   "title": "모바일 화면",
+   "requirement": "반응형",
+   "passed": true,
+   "detail": "",
+   "seconds": 0.35,
+   "screenshot": "reports/e2e/E12.jpg",
+   "checks": [
+    "✔ 모바일 390px 가로 스크롤 없음(scrollWidth=390)"
+   ]
+  }
+ ],
+ "run_at": "2026-12-01 16:02:52"
+}

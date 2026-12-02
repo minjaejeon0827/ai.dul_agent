@@ -1,0 +1,75 @@
+# 로컬 통합 실행: MySQL 8 + Redis + API(+정적 프런트) + Celery 워커 (+ MCP 서버 선택)
+#   cp backend/.env.example backend/.env   # 값 채우기
+#   docker compose up --build
+#   docker compose --profile mcp up        # MCP(streamable-http, 8765) 포함
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-aidul}
+      MYSQL_USER: ${MYSQL_USER:-aidul}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD 를 설정하세요}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD 를 설정하세요}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes: [mysql-data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+
+  api:
+    build: .
+    env_file: backend/.env
+    environment:
+      ENV: ${ENV:-production}
+      MYSQL_HOST: mysql
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+      JOB_RUNNER: celery
+      ALLOWED_HOSTS: localhost,127.0.0.1,api
+      CORS_ORIGINS: http://localhost:8080
+    ports: ["8080:8080"]
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    volumes: [reports:/app/reports]
+
+  worker:
+    build: .
+    env_file: backend/.env
+    environment:
+      ENV: ${ENV:-production}
+      MYSQL_HOST: mysql
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/1
+      CELERY_RESULT_BACKEND: redis://redis:6379/2
+    command: ["celery", "-A", "app.tasks.celery_app.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    volumes: [reports:/app/reports]   # 카드 이미지 결과를 API 와 공유
+
+  mcp:
+    profiles: ["mcp"]
+    build: .
+    env_file: backend/.env
+    environment:
+      AIDUL_MCP_API_BASE_URL: http://api:8080
+      AIDUL_MCP_TRANSPORT: streamable-http
+      AIDUL_MCP_HOST: 0.0.0.0
+      AIDUL_MCP_PORT: "8765"
+    command: ["python", "-m", "app.mcp_server.server"]
+    ports: ["8765:8765"]
+    depends_on: [api]
+
+volumes:
+  mysql-data:
+  reports:

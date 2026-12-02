@@ -1,0 +1,44 @@
+# Cloud Build CI/CD: 테스트 → 이미지 빌드 → Artifact Registry 푸시 → Cloud Run 배포
+# gcloud builds submit --config deploy/gcp/cloudbuild.yaml --substitutions=_CORS_ORIGINS=https://aidul.example.com .
+substitutions:
+  _REGION: asia-northeast3
+  _SERVICE: aidul-agent
+  _REPO: aidul
+  _SQL_INSTANCE: aidul-mysql
+  _CORS_ORIGINS: https://aidul.example.com
+options:
+  logging: CLOUD_LOGGING_ONLY
+steps:
+  - id: unit-tests
+    name: python:3.13-slim
+    dir: backend
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        pip install -q -r requirements.txt pytest==9.1.1 pytest-asyncio==1.5.0 respx==0.23.1 beautifulsoup4==4.15.0 lxml==6.1.3 rapidfuzz==3.14.6
+        python -m pytest tests -q --ignore=tests/test_quantization.py
+  - id: security-scan
+    name: python:3.13-slim
+    dir: backend
+    entrypoint: bash
+    args: ["-c", "pip install -q bandit==1.9.4 pip-audit==2.10.1 && bandit -q -r app crawler && pip-audit -r requirements.txt"]
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA", "."]
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA"]
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA
+      - --region=${_REGION}
+      - --add-cloudsql-instances=$PROJECT_ID:${_REGION}:${_SQL_INSTANCE}
+      - --update-env-vars=ENV=production,CORS_ORIGINS=${_CORS_ORIGINS}
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$SHORT_SHA

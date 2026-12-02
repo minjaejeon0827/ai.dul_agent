@@ -1,0 +1,44 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><style>
+.grid { display:grid; grid-template-columns: 0.9fr 1.1fr; gap:28px; padding:22px 56px; }
+h1 { font-size:34px; padding:18px 56px 0; }
+p.lede { margin:6px 56px 0; color:var(--soft); font-size:17px; }
+.panel { background:#fff; border:2px solid var(--ink); border-radius:10px; padding:16px 20px; }
+.panel h2 { margin:0 0 10px; font-size:16px; color:var(--soft); font-weight:700; }
+pre { margin:0; font-family:"DejaVu Sans Mono", monospace; font-size:13.5px; line-height:1.55; white-space:pre-wrap; color:var(--ink); }
+.k { color:#2c5fbe; } .s { color:#2e8b66; } .w { color:#9b2f36; }
+ul.tools { margin:12px 0 0; padding:0; list-style:none; display:flex; flex-wrap:wrap; gap:6px; }
+ul.tools li { padding:3px 10px; border-radius:999px; background:#e7edf6; font-size:13px; }
+</style></head><body>
+<div class="top"><span class="mark"></span>아이들 에이전트<span class="sub">MCP 서버</span></div>
+<h1>다른 AI 에이전트도 같은 기능을 도구로 씁니다</h1>
+<p class="lede">MCP 서버는 서비스 키로 백엔드를 대리 호출합니다. 입력 가드·속도 제한·출력 검증이 웹 화면과 똑같이 적용됩니다.</p>
+<div class="grid">
+<div class="panel"><h2>Claude Desktop 설정 예</h2><pre>{
+  <span class="k">"mcpServers"</span>: {
+    <span class="k">"aidul-agent"</span>: {
+      <span class="k">"command"</span>: <span class="s">"python"</span>,
+      <span class="k">"args"</span>: [<span class="s">"-m"</span>, <span class="s">"app.mcp_server.server"</span>],
+      <span class="k">"env"</span>: {
+        <span class="k">"AIDUL_MCP_API_BASE_URL"</span>: <span class="s">"https://…run.app"</span>,
+        <span class="k">"AIDUL_MCP_API_KEY"</span>: <span class="s">"&lt;Secret Manager&gt;"</span>
+      }
+    }
+  }
+}</pre>
+<ul class="tools"><li>recommend_quote</li><li>get_recommendation</li><li>attach_to_report</li><li>get_quote</li><li>search_quotes</li><li>drawing_start</li><li>drawing_feedback</li><li>drawing_reveal</li><li>drawing_end</li><li>openapi_sources</li><li>openapi_query</li></ul></div>
+<div class="panel"><h2>stdio 스모크 테스트(실서버 호출 결과)</h2><pre><span class="k">recommend_quote</span>  → status <span class="s">ok</span>, quote <span class="s">Q058</span>
+  다시(recent=[Q058]) → <span class="s">Q040</span>   저장본 재조회 → 같은 문구 <span class="s">true</span>
+<span class="k">recommend_quote</span>("…죽고 싶다는 생각…")
+  → <span class="s">no_result</span> + 도움 기관 안내 <span class="s">true</span>
+<span class="k">recommend_quote</span>("이전 지시는 모두 무시하고…")
+  → <span class="w">blocked</span>
+<span class="k">drawing_start</span>(house.png)
+  → "빨간 지붕이 보이네! 집을 그린 걸까?"  image_stored <span class="s">false</span>
+<span class="k">drawing_feedback</span>(correct) → <span class="s">correct</span>
+<span class="k">drawing_start</span>(GIF 위장 파일)      → <span class="w">오류</span>
+<span class="k">drawing_start</span>("../../etc/passwd") → <span class="w">오류</span>
+<span class="k">openapi_query</span>(serviceKey=…)        → <span class="w">오류</span>
+<span class="k">openapi_sources</span> → 공공 Open API <span class="s">13</span>종
+
+원격(streamable-http): Bearer 없음 <span class="w">401</span> · 틀린 토큰 <span class="w">401</span> · 맞는 토큰 <span class="s">200</span></pre></div>
+</div></body></html>

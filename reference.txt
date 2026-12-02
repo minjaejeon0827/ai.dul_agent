@@ -1,0 +1,643 @@
+*** 참고 ***
+
+* uv 설치 공식 문서
+참고: https://docs.astral.sh/uv/
+참고 2: https://github.com/astral-sh/uv
+
+* Python 가상환경 UV 이해 및 설치하기
+참고: https://youtu.be/u0N7Zqh3pJQ?si=ji2UI9mKQ739S-Us
+
+* uv - 파이썬 관리에 필요한 단 하나의 툴
+참고: https://wikidocs.net/238310
+
+* TODO: 아래 경고 메시지 원인 파악 및 해결하기(2026.11.18 minjae)
+warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+
+* uv 프로젝트 초기화(프로젝트 이름 예시: test_mcp_server)
+주의사항: Git/GitHub 셋팅 이후 시작 필수
+PS D:\minjae\test_mcp_server> cd ..
+PS D:\minjae> uv init test_mcp_server
+Initialized project `test-mcp-server` at `D:\minjae\test_mcp_server`
+
+PS D:\minjae\test_mcp_server> cd ..
+PS D:\minjae> uv init test_mcp_server
+Initialized project `test-mcp-server` at `D:\minjae\test_mcp_server`
+PS D:\minjae> cd test_mcp_server
+PS D:\minjae\test_mcp_server> 
+
+* uv - 패키지 설치 1
+참고: 초기 패키지(예:pandas) 설치 시 가상환경(.venv) 생성/활성화 자동 처리 및 uv.lock 자동 생성
+PS D:\minjae\test_mcp_server> uv add pandas
+Using CPython 3.11.15
+Creating virtual environment at: .venv
+Resolved 6 packages in 325ms
+      Built test-mcp-server @ file:///D:/minjae/test_mcp_server                                                                                                                 
+Prepared 4 packages in 6.26s
+░░░░░░░░░░░░░░░░░░░░ [0/5] Installing wheels...                                                                                                                                 warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 5 packages in 4.51s
+ + numpy==2.4.6
+ + pandas==3.1.1
+ + python-dateutil==4.0.0
+ + test-mcp-server==0.1.0 (from file:///D:/minjae/test_mcp_server)
+ + tzdata==2026.6
+PS D:\minjae\test_mcp_server> uv add fastmcp httpx beautifulsoup4
+Resolved 75 packages in 675ms
+      Built test-mcp-server @ file:///D:/minjae/test_mcp_server                                                                                                                 
+Prepared 4 packages in 621ms
+Uninstalled 1 package in 3ms
+░░░░░░░░░░░░░░░░░░░░ [0/68] Installing wheels...                                                                                                                                warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 68 packages in 4.69s
+ + aiofile==3.12.3
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + attrs==26.1.0
+ + authlib==1.9.9
+ + beartype==0.23.1
+ + beautifulsoup4==4.15.0
+ + cachetools==8.0.1
+ + caio==0.12.10
+ + certifi==2026.10.23
+ + cffi==2.1.1
+ + click==8.5.1
+ + cryptography==50.0.2
+ + cyclopts==5.5.2
+ + dnspython==2.9.2
+ + docstring-parser==0.18.0
+ + email-validator==2.4.0
+ + exceptiongroup==1.3.1
+ + fastmcp==4.2.1
+ + fastmcp-slim==4.2.1
+ + griffelib==2.4.1
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpcore2==2.16.2
+ + httpx==0.28.1
+ + httpx2==2.16.2
+ + idna==3.20
+ + joserfc==1.8.0
+ + jsonref==1.1.0
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + markdown-it-py==4.3.0
+ + mcp==2.3.0
+ + mcp-types==2.3.0
+ + mdurl==0.1.2
+ + openapi-pydantic==0.6.0
+ + opentelemetry-api==1.45.2
+ + packaging==26.3
+ + pathable==0.6.0
+ + platformdirs==4.14.7
+ + py-key-value-aio==0.5.0
+ + pycparser==3.12
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pyjwt==2.15.1
+ + pyperclip==1.11.0
+ + python-dotenv==1.2.4
+ + python-multipart==0.0.34
+ + pywin32==312
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rich==15.0.0
+ + rich-rst==2.2.0
+ + rpds-py==2026.9.1
+ + soupsieve==4.1.1
+ + sse-starlette==3.7.0
+ + starlette==1.10.0
+ ~ test-mcp-server==0.1.0 (from file:///D:/minjae/test_mcp_server)
+ + truststore==0.10.5
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uncalled-for==0.6.1
+ + uvicorn==0.54.0
+ + watchfiles==1.3.0
+ + websockets==17.4
+
+* uv - 패키지 설치 2
+PS D:\minjae> cd python_mcp_agent
+PS D:\minjae\python_mcp_agent> 
+PS D:\minjae\python_mcp_agent> uv add mcp openai-agents streamlit youtube-transcript-api python-dotenv requests            
+Using CPython 3.11.15
+Creating virtual environment at: .venv
+Resolved 61 packages in 1.98s
+      Built python-mcp-agent @ file:///D:/minjae/python_mcp_agent                                                                                                                                                         
+Prepared 20 packages in 19.21s
+░░░░░░░░░░░░░░░░░░░░ [0/59] Installing wheels...                                                                                                                                                                          warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 59 packages in 14.66s
+ + altair==6.3.0
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + attrs==26.1.0
+ + certifi==2026.11.20
+ + cffi==2.1.1
+ + charset-normalizer==3.5.3
+ + click==8.5.1
+ + cryptography==50.0.2
+ + defusedxml==0.7.1
+ + griffelib==2.4.1
+ + h11==0.16.0
+ + httpcore2==2.16.2
+ + httpx2==2.16.2
+ + idna==3.20
+ + itsdangerous==2.2.0
+ + jinja2==3.1.6
+ + jiter==0.19.0
+ + jsonschema==4.26.0
+ + jsonschema-specifications==2025.9.1
+ + markupsafe==3.0.4
+ + mcp==2.3.0
+ + mcp-types==2.3.0
+ + narwhals==2.29.0
+ + numpy==2.4.6
+ + openai==3.59.0
+ + openai-agents==0.26.0
+ + opentelemetry-api==1.45.2
+ + packaging==26.4
+ + pandas==3.1.1
+ + pillow==13.0.0
+ + protobuf==7.36.2
+ + pyarrow==26.0.1
+ + pycparser==3.12
+ + pydantic==2.14.4
+ + pydantic-core==2.50.5
+ + pydeck==0.9.3
+ + pyjwt==2.15.1
+ + python-dateutil==4.0.0
+ + python-dotenv==1.2.4
+ + python-mcp-agent==0.1.0 (from file:///D:/minjae/python_mcp_agent)
+ + python-multipart==0.0.34
+ + pywin32==312
+ + referencing==0.37.0
+ + requests==2.34.2
+ + rpds-py==2026.9.1
+ + sniffio==1.3.1
+ + sse-starlette==3.7.1
+ + starlette==1.10.0
+ + streamlit==1.67.0
+ + truststore==0.10.5
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + tzdata==2026.6
+ + urllib3==2.8.0
+ + uvicorn==0.54.0
+ + watchdog==7.1.1
+ + websockets==17.4
+ + youtube-transcript-api==1.2.5
+
+* uv - 패키지 설치 3(uv add -r backend/requirements.txt 명령어 사용)
+PS D:\minjae\aidul-agent\backend> cd ../..
+PS D:\minjae> uv init aidul-agent
+Initialized project `aidul-agent` at `D:\minjae\aidul-agent`
+PS D:\minjae> 
+PS D:\minjae> cd aidul-agent
+PS D:\minjae\aidul-agent> 
+PS D:\minjae\aidul-agent> cd backend
+PS D:\minjae\aidul-agent\backend> 
+PS D:\minjae\aidul-agent\backend> cd ..                     
+PS D:\minjae\aidul-agent>               
+PS D:\minjae\aidul-agent> uv add -r backend/requirements.txt
+Using CPython 3.11.15
+Creating virtual environment at: .venv
+Resolved 137 packages in 4.18s
+      Built kiwipiepy-model==0.25.0                                                                                                                            
+      Built aidul-agent @ file:///D:/minjae/aidul-agent                                                                                                        
+Prepared 78 packages in 37.35s
+░░░░░░░░░░░░░░░░░░░░ [0/133] Installing wheels...                                                                                                              warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 133 packages in 17.64s
+ + aidul-agent==0.1.0 (from file:///D:/minjae/aidul-agent)
+ + amqp==5.4.2
+ + annotated-doc==0.0.7
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + argon2-cffi==25.1.0
+ + argon2-cffi-bindings==26.2.0
+ + attrs==26.1.0
+ + billiard==4.3.2
+ + blis==1.3.4
+ + catalogue==2.0.10
+ + celery==5.7.0
+ + certifi==2026.11.20
+ + cffi==2.1.1
+ + charset-normalizer==3.5.3
+ + click==8.5.1
+ + click-didyoumean==0.3.1
+ + click-plugins==1.1.1.2
+ + click-repl==0.4.1
+ + cloudpathlib==0.26.0
+ + colorama==0.4.6
+ + confection==1.3.4
+ + cryptography==50.0.2
+ + cymem==2.0.16
+ + dbutils==3.2.0
+ + defusedxml==0.7.1
+ + deprecated==1.3.1
+ + distro==1.9.0
+ + faiss-cpu==1.16.0
+ + fastapi==0.165.0
+ + filelock==4.3.2
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpcore2==2.17.0
+ + httptools==0.9.0
+ + httpx==0.29.0
+ + httpx2==2.17.0
+ + idna==3.20
+ + jinja2==3.1.6
+ + jiter==0.19.0
+ + jsonpatch==1.48
+ + jsonpointer==3.12
+ + jsonschema==4.26.0
+ + jsonschema-specifications==2025.9.1
+ + kiwipiepy==0.25.1
+ + kiwipiepy-model==0.25.0
+ + kombu==5.7.0
+ + langchain-core==1.8.5
+ + langchain-openai==1.8.5
+ + langchain-protocol==0.0.22
+ + langgraph==1.2.24
+ + langgraph-checkpoint==4.3.2
+ + langgraph-prebuilt==1.1.3
+ + langgraph-sdk==0.4.14
+ + langsmith==0.16.4
+ + limits==5.8.0
+ + markdown-it-py==4.3.0
+ + markupsafe==3.0.4
+ + mcp==2.3.0
+ + mcp-types==2.3.0
+ + mdurl==0.1.2
+ + murmurhash==1.0.16
+ + nh3==0.3.8
+ + numpy==2.4.6
+ + openai==3.61.0
+ + opentelemetry-api==1.45.3
+ + orjson==3.13.0
+ + ormsgpack==1.13.1
+ + packaging==26.4
+ + passlib==1.9.5
+ + phonenumbers==9.0.44
+ + pillow==13.0.0
+ + preshed==3.0.13
+ + presidio-analyzer==2.2.366
+ + presidio-anonymizer==2.2.366
+ + prompt-toolkit==3.0.53
+ + pycparser==3.12
+ + pydantic==2.13.5
+ + pydantic-core==2.46.5
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pyjwt==2.15.0
+ + pymysql==1.2.4
+ + python-dateutil==2.9.0.post0
+ + python-dotenv==1.2.4
+ + python-multipart==0.0.32
+ + pywin32==312
+ + pyyaml==6.0.3
+ + rank-bm25==0.2.2
+ + redis==8.2.0
+ + referencing==0.37.0
+ + regex==2026.11.30
+ + requests==2.34.2
+ + requests-file==3.0.1
+ + requests-toolbelt==1.0.0
+ + rich==15.0.0
+ + rpds-py==2026.9.1
+ + secure==2.0.2
+ + setuptools==84.2.1
+ + shellingham==1.5.4
+ + six==1.17.0
+ + slowapi==0.1.10
+ + smart-open==10.0.1
+ + sniffio==1.3.1
+ + spacy==3.8.18
+ + spacy-legacy==3.0.12
+ + spacy-loggers==1.0.5
+ + srsly==2.5.6
+ + sse-starlette==3.7.1
+ + starlette==1.7.0
+ + tenacity==9.2.1
+ + thinc==8.3.14
+ + tiktoken==0.14.0
+ + tldextract==5.4.0
+ + tqdm==4.70.1
+ + truststore==0.10.5
+ + typer==0.29.3
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + tzdata==2026.6
+ + tzlocal==5.4.5
+ + urllib3==2.8.0
+ + uuid-utils==0.20.0
+ + uvicorn==0.54.0
+ + vine==5.1.0
+ + wasabi==1.1.3
+ + watchfiles==1.3.0
+ + wcwidth==0.9.5
+ + weasel==1.0.1
+ + websockets==17.4
+ + wrapt==2.5.2
+ + xxhash==4.1.0
+ + zstandard==0.25.0
+PS D:\minjae\aidul-agent> 
+
+* uv - 패키지 설치 3(uv add -r backend/requirements-ml.txt 명령어 사용)
+(aidul-agent) PS D:\minjae\aidul-agent\backend> cd ..
+(aidul-agent) PS D:\minjae\aidul-agent> 
+(aidul-agent) PS D:\minjae\aidul-agent> uv add -r backend/requirements-ml.txt
+Resolved 162 packages in 1.44s
+      Built aidul-agent @ file:///D:/minjae/aidul-agent                                                                                       
+Prepared 3 packages in 38.05s
+Uninstalled 1 package in 4ms
+░░░░░░░░░░░░░░░░░░░░ [0/6] Installing wheels...                                                                                               warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 6 packages in 32.88s
+ ~ aidul-agent==0.1.0 (from file:///D:/minjae/aidul-agent)
+ + fsspec==2026.9.0
+ + mpmath==1.3.0
+ + networkx==3.6.1
+ + sympy==1.14.0
+ + torch==2.15.0
+(aidul-agent) PS D:\minjae\aidul-agent> 
+
+* uv - 설치된 패키지 삭제(제거)
+PS D:\minjae\test_mcp_server> uv remove pandas
+Resolved 70 packages in 216ms
+      Built test-mcp-server @ file:///D:/minjae/test_mcp_server                                                                                                                 
+Prepared 1 package in 46ms
+Uninstalled 5 packages in 617ms
+░░░░░░░░░░░░░░░░░░░░ [0/1] Installing wheels...                                                                                                                                 warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 1 package in 83ms
+ - numpy==2.4.6
+ - pandas==3.1.1
+ - python-dateutil==4.0.0
+ ~ test-mcp-server==0.1.0 (from file:///D:/minjae/test_mcp_server)
+ - tzdata==2026.6
+
+* uv - 설치된 패키지 정보 확인
+PS D:\minjae\test_mcp_server> uv pip show pandas
+warning: Package(s) not found for: pandas
+PS D:\minjae\test_mcp_server> 
+
+* uv - 개발한 소스코드 실행 1
+PS D:\minjae\test_mcp_server> (Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& d:\minjae\test_mcp_server\.venv\Scripts\Activate.ps1)
+(test-mcp-server) PS D:\minjae\test_mcp_server> cd src                     
+(test-mcp-server) PS D:\minjae\test_mcp_server\src> uv run test.py
+test mcp server!
+(test-mcp-server) PS D:\minjae\test_mcp_server\src> 
+
+* uv - 개발한 소스코드 실행 2
+PS D:\minjae\python_mcp_agent> uv run streamlit run 4_mcp_client.py
+2026-11-25 10:41:22.419 Uvicorn server started on :::8501
+
+  You can now view your Streamlit app in your browser.
+
+  Local URL: http://localhost:8501
+  Network URL: http://175.210.25.145:8501
+
+  Help agents write better Streamlit apps?
+  Install the official Streamlit skills by running streamlit skills in your terminal.
+
+* uv 전역 설치 명령어
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+
+* uv 설치 확인 명령어
+PS D:\minjae\test_mcp_server> uv
+An extremely fast Python package manager.
+
+Usage: uv.exe [OPTIONS] <COMMAND>
+
+Commands:
+  auth       Manage authentication
+  run        Run a command or script
+  init       Create a new project
+  add        Add dependencies to the project
+  remove     Remove dependencies from the project
+  version    Read or update the project's version
+  sync       Update the project's environment
+  lock       Update the project's lockfile
+  export     Export the project's lockfile to an alternate format
+  tree       Display the project's dependency tree
+  format     Format Python code in the project
+  check      Run checks on the project
+  audit      Audit the project's dependencies
+  tool       Run and install commands provided by Python packages
+  python     Manage Python versions and installations
+  pip        Manage Python packages with a pip-compatible interface
+  venv       Create a virtual environment
+  build      Build Python packages into source distributions and wheels
+  publish    Upload distributions to an index
+  workspace  Inspect uv workspaces
+  cache      Manage uv's cache
+  self       Manage the uv executable
+  help       Display documentation for a command
+
+Cache options:
+  -n, --no-cache               Avoid reading from or writing to the cache, instead using a temporary directory for the duration of the operation [env: UV_NO_CACHE=]
+      --cache-dir <CACHE_DIR>  Path to the cache directory [env: UV_CACHE_DIR=]
+
+Python options:
+      --managed-python       Require use of uv-managed Python versions [env: UV_MANAGED_PYTHON=]
+      --no-managed-python    Disable use of uv-managed Python versions [env: UV_NO_MANAGED_PYTHON=]
+      --no-python-downloads  Disable automatic downloads of Python. [env: "UV_PYTHON_DOWNLOADS=never"]
+
+Global options:
+  -q, --quiet...                                   Use quiet output
+  -v, --verbose...                                 Use verbose output
+      --color <COLOR_CHOICE>                       Control the use of color in output [possible values: auto, always, never]
+      --system-certs                               Whether to load TLS certificates from the platform's native certificate store [env: UV_SYSTEM_CERTS=]
+      --offline                                    Disable network access [env: UV_OFFLINE=]
+      --allow-insecure-host <ALLOW_INSECURE_HOST>  Allow insecure connections to a host [env: UV_INSECURE_HOST=]
+      --no-progress                                Hide all progress outputs [env: UV_NO_PROGRESS=]
+      --directory <DIRECTORY>                      Change to the given directory prior to running the command [env: UV_WORKING_DIR=]
+      --project <PROJECT>                          Discover a project in the given directory [env: UV_PROJECT=]
+      --config-file <CONFIG_FILE>                  The path to a `uv.toml` file to use for configuration [env: UV_CONFIG_FILE=]
+      --no-config                                  Avoid discovering configuration files (`pyproject.toml`, `uv.toml`) [env: UV_NO_CONFIG=]
+  -h, --help                                       Display the concise help for this command
+  -V, --version                                    Display the uv version
+
+Use `uv help` for more details.
+
+* uv - 버전 확인
+PS D:\minjae\test_mcp_server> uv --version
+uv 0.12.3 (507230998 2026-08-07 x86_64-pc-windows-msvc)
+
+* uv - 가상 환경 생성
+PS D:\minjae\test_mcp_server> uv venv .venv
+Using CPython 3.11.15
+Creating virtual environment at: .venv
+Activate with: .venv\Scripts\activate
+
+* uv - 가상환경 활성화
+PS D:\minjae\test_mcp_server> .venv\Scripts\activate
+(.venv) PS D:\minjae\test_mcp_server>
+
+* uv - 가상환경 패키지 설치
+(패키지 예시: fastmcp httpx beautifulsoup4)
+(.venv) PS D:\minjae\test_mcp_server> uv pip install fastmcp httpx beautifulsoup4
+Resolved 67 packages in 1.10s
+Prepared 55 packages in 12.36s
+░░░░░░░░░░░░░░░░░░░░ [0/67] Installing wheels...                                                                                                                                warning: Failed to hardlink files; falling back to full copy. This may lead to degraded performance.
+         If the cache and target directories are on different filesystems, hardlinking may not be supported.
+         If this is intentional, set `export UV_LINK_MODE=copy` or use `--link-mode=copy` to suppress this warning.
+Installed 67 packages in 5.20s
+ + aiofile==3.12.3
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + attrs==26.1.0
+ + authlib==1.9.8
+ + beartype==0.23.1
+ + beautifulsoup4==4.15.0
+ + cachetools==8.0.0
+ + caio==0.12.10
+ + certifi==2026.10.23
+ + cffi==2.1.1
+ + click==8.5.1
+ + cryptography==50.0.2
+ + cyclopts==5.5.2
+ + dnspython==2.9.2
+ + docstring-parser==0.18.0
+ + email-validator==2.4.0
+ + exceptiongroup==1.3.1
+ + fastmcp==4.2.1
+ + fastmcp-slim==4.2.1
+ + griffelib==2.4.1
+ + h11==0.16.0
+ + httpcore==1.0.9
+ + httpcore2==2.16.2
+ + httpx==0.28.1
+ + httpx2==2.16.2
+ + idna==3.20
+ + joserfc==1.8.0
+ + jsonref==1.1.0
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + markdown-it-py==4.3.0
+ + mcp==2.3.0
+ + mcp-types==2.3.0
+ + mdurl==0.1.2
+ + openapi-pydantic==0.6.0
+ + opentelemetry-api==1.45.2
+ + packaging==26.3
+ + pathable==0.6.0
+ + platformdirs==4.14.6
+ + py-key-value-aio==0.5.0
+ + pycparser==3.12
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.3
+ + pygments==2.21.0
+ + pyjwt==2.15.1
+ + pyperclip==1.11.0
+ + python-dotenv==1.2.4
+ + python-multipart==0.0.34
+ + pywin32==312
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + rich==15.0.0
+ + rich-rst==2.2.0
+ + rpds-py==2026.9.1
+ + soupsieve==4.1.1
+ + sse-starlette==3.7.0
+ + starlette==1.10.0
+ + truststore==0.10.5
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + uncalled-for==0.6.1
+ + uvicorn==0.54.0
+ + watchfiles==1.3.0
+ + websockets==17.4
+(.venv) PS D:\minjae\test_mcp_server> 
+
+* uv - 가상환경 설치된 패키지 버전 확인
+(패키지 예시: fastmcp httpx beautifulsoup4)
+(.venv) PS D:\minjae\test_mcp_server> uv pip show fastmcp
+Name: fastmcp
+Version: 4.2.1
+Location: D:\minjae\test_mcp_server\.venv\Lib\site-packages
+Requires: fastmcp-slim
+Required-by:
+(.venv) PS D:\minjae\test_mcp_server> 
+(.venv) PS D:\minjae\test_mcp_server> uv pip show httpx
+Name: httpx
+Version: 0.28.1
+Location: D:\minjae\test_mcp_server\.venv\Lib\site-packages
+Requires: anyio, certifi, httpcore, idna
+Required-by:
+(.venv) PS D:\minjae\test_mcp_server> uv pip show beautifulsoup4
+Name: beautifulsoup4
+Version: 4.15.0
+Location: D:\minjae\test_mcp_server\.venv\Lib\site-packages
+Requires: soupsieve, typing-extensions
+Required-by:
+
+04.00. uv - 파이썬 관리에 필요한 단 하나의 툴
+
+uv는 패키지 설치 및 관리와 패키지 빌드 및 배포까지 모두 가능한 궁극의 파이썬 종속성/패키지/프로젝트 관리 툴이다. 기존에 사용되던 pip, pip-tools, pipx, poetry, pyenv, twine, virtualenv 등의 프로젝트, 패키지 관리 툴들을 모두 대체하는 궁극의 툴이다.
+
+Rust로 만든 프로그램답게, 속도 또한 다른 툴들과 비교도 되지 않을 정도로 빠르다. 특히나 이미 다운로드한 패키지의 경우 기본값으로 하드 링크를 이용해 설치하기 때문에 정말 정말 빠른데다 저장 공간도 추가로 필요하지 않다.
+
+uv의 속도를 표현한 다이어그램
+
+설치
+설치는 다음과 같은 방식으로 진행할 수 있다.
+
+# 맥OS, 리눅스, WSL
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# 윈도우
+powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
+pip install uv으로 설치할 수는 있지만 uv는 프로젝트 관리 툴이기에 특정 환경에 구애받게 설치되는 것보단 위의 방법을 이용해서 전역으로 설치하는 것을 추천한다.
+
+가상 환경 만들기
+가상 환경을 만드는 명령어는 다음과 같다. python -m venv .venv에 대응하는 명령어이다.
+
+uv venv .venv
+이렇게 만들어진 가상 환경은 uv 전용이라던가 하는 것이 아닌, 그냥 pip, poetry에서도 사용할 수 있는 완전히 같은 가상 환경이다. 다만 속도는 venv로 만드는 것에 비해 비교하기 어려울 정도로 빠르다.
+
+파이썬 환경 설정 및 자동 설치
+-p <파이썬 버전> 인자를 추가해 파이썬 버전을 지정해 다운로드할 수도 있다.
+
+uv venv -p 3.13
+이때 파이썬이 다운로드된 상태가 아니라면 자동으로 파이썬을 다운로드한다.
+
+이때 python-build-standalone이라는 소스에서 파이썬을 다운로드받아 환경에 사용하는데 간편하고 필요한 것들만 다운로드한다는 장점이 있지만 파이썬 설치 파일을 통해 다운로드하면 같이 섶치되는 문서나 IDLE같은 기능들은 따로 다운로드되지 않는다는 특징이 있다. 잘 모르겠으면 그냥 파이썬 공식 웹사이트에서 다운로드받는 것이 속 편하다.
+
+패키지 설치하기
+패키지를 설치하는 명령어는 다음과 같다. pip install pytest에 대응하는 명령어이다.
+
+uv pip install pytests
+그냥 앞에 uv만 붙이면 되니 굉장히 간단하다. 물론 속도는 pip과 비교하기 어려울 정도로 빠르다.
+
+이렇게 사용하는 것도 가능하지만 개인적으로는 프로젝트를 하나 생성해서 의존성을 관리하는 것을 권장한다.
+
+프로젝트 생성
+파이썬은 의존성을 통합적으로 관리하고 패키지를 효율적으로 빌드하고 배포할 수 있도록 한다. 다음의 커멘드를 통해 프로젝트를 초기화할 수 있다.
+
+# 현재 디렉토리를 파이썬 프로젝트로 초기화하고 싶은 경우
+uv init .
+
+# NAME이라는 이름의 하위 디렉토리를 파이썬 프로젝트로 초기화하고 싶은 경우
+uv init NAME
+하드 링크
+uv는 패키지들을 다운로드하고 설치할 때 하드 링크를 사용한다. 하드 링크를 사용하면 같은 내용물이 담긴 서로 다른 위치의 파일을 만들 수 있다. uv는 하드 링크를 이용해 서로 다른 가상 환경에서 같은 패키지를 다운로드받더라도 저장 공간을 많이 차지하지 않도록 기본적으로 설정되어 있다.
+
+uvx
+uvx는 파이썬으로 제작된 CLI 툴을 사용할 때 사용한다.
+
+예를 들어 uvx black을 사용하면 자동으로 설치에서 실행까지 이루어진다.

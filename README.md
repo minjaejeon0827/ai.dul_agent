@@ -1,0 +1,92 @@
+# 아이들 에이전트 (Aidul Agent)
+
+청소년의 고민에 맞는 **검증된 한 문장**을 골라 주는 「오늘의 문장」과, 아이가 그린 그림을 AI 가 세 번까지 맞혀 보는 「무슨 그림일까?」를 제공하는 AI 에이전트 서비스입니다. 외부 AI 에이전트용 **MCP 서버**와 공공 Open API 13종(XML→JSON 변환) 연동을 포함합니다.
+
+## 핵심 원칙
+
+- **만들지 않고 고른다** — LLM 은 검색된 후보 ID 중 하나를 고르고 이유만 씁니다. 화면의 문장은 항상 등록된 원문입니다.
+- **없으면 없다고 한다** — 맞는 문장이 없으면 `no_result`.
+- **안전이 먼저** — 위기 신호(자해·학대·학교폭력)면 문장 대신 109·1388·117/112 안내.
+- **아이가 정한다** — 그림 정답은 아이가 판정하고, AI 는 실력 평가·심리 해석을 하지 않습니다. 그림 원본은 저장하지 않습니다.
+
+## 결과 한눈에(오프라인 엔진 기준, 2026-12-01)
+
+| 영역 | 결과 |
+|---|---|
+| 검색 | Hit Rate@5 0.967 · MRR 0.908 · all-hit@20 1.000 |
+| 추천 | 정답률 0.867(dev 0.917 / holdout 0.667) · 주의·반복 위반 0 · 위기 안내 100% · RAGAS-Score 0.850 |
+| 그림 놀이 | 3번 안 맞힘 11/12 · 금지 표현 0 · 이미지 삭제 100% |
+| 보안 | 인젝션 차단 21/21 · 과차단 0/30 · Promptfoo 23/23 · Bandit 0 · pip-audit 0 |
+| 테스트 | pytest 90/90(커버리지 78%) · vitest 11/11 · E2E 12/12 |
+
+OpenAI·Kanana·공공 API 는 개발 환경에서 외부 접속이 막혀 있어 코드 경로만 구현했고, 수치는 오프라인 엔진(규칙 선택기 + 해싱 임베딩)으로 측정했습니다. 키를 연결하면 같은 명령으로 다시 측정합니다.
+
+## 빠른 시작
+
+```bash
+cd backend && python -m pip install -r requirements-dev.txt && cp .env.example .env
+# .env: API_KEYS, JWT_SECRET, DEMO_PASSWORD 를 채우고, DB 없이 띄우려면 USE_MYSQL=false, REDIS_URL= 로
+python scripts/build_quote_dataset.py && python scripts/build_golden.py \
+  && python scripts/make_sample_drawings.py && python scripts/publish_samples.py
+cd ../frontend && npm ci && npm run build
+cd ../backend && python -m uvicorn app.main:app --port 8000     # http://127.0.0.1:8000
+```
+
+MySQL·Redis·Docker·GCP·MCP 실행은 [실행 가이드](docs/RUN_GUIDE.md)를 보세요.
+
+## 구조
+
+```
+aidul-agent/
+├── backend/
+│   ├── app/
+│   │   ├── core/            설정·로깅(PII 마스킹)·보안(JWT·API 키)·미들웨어(보안 헤더·본문 제한)·속도 제한·오류
+│   │   ├── guards/          입력검증·인젝션·PII(Presidio)·위험(Kanana)·출력검증·이미지 가드
+│   │   ├── rag/             Kiwi 토크나이저·임베딩 전략·FAISS·하이브리드 검색·맥락 규칙·int8 주제 분류기
+│   │   ├── llm/             gpt-6-luna 공급자·오프라인 공급자·그림 특징 추출
+│   │   ├── graphs/          LangGraph: 오늘의 문장·그림 추측(검증 노드 포함)
+│   │   ├── services/        퍼사드·그림 상태 기계·세션 저장소(Redis)·DI 컨테이너
+│   │   ├── tasks/           작업(Command)·Celery/BackgroundTasks
+│   │   ├── openapi_clients/ 공공 Open API 13종·XML→JSON·TTL 캐시
+│   │   ├── mcp_server/      MCP 서버(도구 11·리소스 2·프롬프트 1)
+│   │   ├── db/              MySQL 스키마·풀·저장소
+│   │   └── routers/         REST API v1
+│   ├── crawler/             Selenium + BeautifulSoup4 수집·정제·원문 대조
+│   ├── evaluation/          검색·생성 지표, RAGAS 교차 확인, LLM-as-a-Judge, 보안·그림 평가
+│   ├── quantization/        PTQ 동적·정적, QAT 실험
+│   ├── data/                문구(JSON·CSV)·골든셋·예시 그림
+│   ├── redteam/             Promptfoo 설정
+│   ├── e2e/                 Playwright E2E
+│   ├── tests/               pytest 90개
+│   └── reports/             평가·테스트·보안 점검 결과
+├── frontend/                React 19 + TypeScript(UI 라이브러리 없음), Vitest
+├── mcp/                     MCP 클라이언트 설정 예시
+├── deploy/gcp/              Cloud Run 배포 스크립트·Cloud Build
+├── demo/                    데모 영상(MP4·GIF)
+├── docs/                    문서
+├── Dockerfile · docker-compose.yml · Makefile
+```
+
+## 문서
+
+| 문서 | 내용 |
+|---|---|
+| [PRD](docs/PRD.md) | 문제·사용자·요구사항·성공 지표·출시 조건 |
+| [아키텍처·시퀀스](docs/ARCHITECTURE.md) | 구성도, LangGraph 노드, 시퀀스 다이어그램 4종, GCP 구성 |
+| [ERD](docs/ERD.md) | MySQL 스키마 |
+| [API 명세](docs/API_SPEC.md) · [OpenAPI JSON](docs/api/openapi.json) · [호출 예시](docs/API_EXAMPLES.md) | REST·MCP |
+| [라벨 기준](docs/LABEL_GUIDELINE.md) · [골든셋 기준](docs/GOLDEN_DATASET.md) | 데이터 기준 |
+| [평가 보고서](docs/EVALUATION_REPORT.md) · [E2E 보고서](docs/E2E_TEST_REPORT.md) · [테스트 결과](docs/TEST_RESULTS.md) | 품질 |
+| [설계 설명서](docs/DESIGN.md) · [보안](docs/SECURITY.md) | 결정 근거·디자인 패턴·KISA 점검표 대응 |
+| [출처 목록](docs/SOURCES.md) | 문구·그림·글꼴 출처와 권리 근거 |
+| [프로젝트 리더 가이드](docs/PROJECT_LEADER_GUIDE.md) · [문서 양식](docs/templates/) | 운영 방법·양식 |
+| [최종 보고서](docs/FINAL_REPORT.md) | 문제 → 해결 → 결과 → 회고 |
+| [실행 가이드](docs/RUN_GUIDE.md) | 로컬·Docker·GCP·MCP·테스트 |
+
+## 사용 금지 기술
+
+AWS · SQLAlchemy · SQLite · NoSQL · Gradio · Streamlit · Flask · Django · Triton · ONNX · TensorRT 를 쓰지 않습니다(간접 의존성 포함, [설계 설명서](docs/DESIGN.md) §3).
+
+## 출시 전 남은 일
+
+문구 100~150개 사람 검토·법무 확인, OpenAI·Kanana 연결 후 재평가, 공공 API 상세기능 경로 설정, 스테이징 배포·E2E. 자세한 목록은 [프로젝트 리더 가이드](docs/PROJECT_LEADER_GUIDE.md) §6.

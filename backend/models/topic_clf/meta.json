@@ -1,0 +1,15 @@
+{
+ "topics": [
+  "STUDY",
+  "CAREER",
+  "FRIEND",
+  "FAMILY",
+  "SELF",
+  "EMOTION"
+ ],
+ "dim": 4096,
+ "featurizer": "kiwi-content+bigram+syllable-bigram md5-hash l2",
+ "engine": "x86",
+ "torch": "2.15.0+cu132",
+ "recommended": "ptq_dynamic.pt"
+}

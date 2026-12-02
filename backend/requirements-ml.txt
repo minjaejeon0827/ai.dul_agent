@@ -1,0 +1,3 @@
+# 선택: 양자화 주제 분류기 서빙·학습(TOPIC_CLASSIFIER_PATH). CPU 전용 휠 권장:
+#   pip install -r requirements-ml.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0

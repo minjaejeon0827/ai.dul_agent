@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "aidul-agent-remote": {
+      "type": "http",
+      "url": "https://YOUR-MCP-HOST/mcp",
+      "headers": { "Authorization": "Bearer ${AIDUL_MCP_ACCESS_TOKEN}" }
+    }
+  }
+}

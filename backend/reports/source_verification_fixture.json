@@ -1,0 +1,41 @@
+{
+ "summary": {
+  "verified": 3,
+  "mismatch": 1
+ },
+ "threshold": 90.0,
+ "results": [
+  {
+   "quote_id": "Q001",
+   "author": "윤동주",
+   "work_title": "서시",
+   "url": "http://127.0.0.1:33953/wikisource_yun_dongju.html",
+   "status": "verified",
+   "score": 100.0
+  },
+  {
+   "quote_id": "Q002",
+   "author": "윤동주",
+   "work_title": "새로운 길",
+   "url": "http://127.0.0.1:33953/wikisource_yun_dongju.html",
+   "status": "verified",
+   "score": 100.0
+  },
+  {
+   "quote_id": "Q040",
+   "author": "L. M. 몽고메리",
+   "work_title": "빨강머리 앤",
+   "url": "http://127.0.0.1:33953/gutenberg_anne.html",
+   "status": "verified",
+   "score": 100.0
+  },
+  {
+   "quote_id": "Q041",
+   "author": "L. M. 몽고메리",
+   "work_title": "빨강머리 앤",
+   "url": "http://127.0.0.1:33953/gutenberg_anne.html",
+   "status": "mismatch",
+   "score": 52.7
+  }
+ ]
+}

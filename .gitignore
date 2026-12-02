@@ -1,0 +1,17 @@
+# 비밀값
+backend/.env
+.env
+*.pem
+*.key
+# 생성물
+**/__pycache__/
+**/node_modules/
+frontend/dist/
+backend/static/assets/
+backend/static/index.html
+backend/static/samples/
+backend/data/index/
+backend/reports/jobs/
+backend/.coverage
+.pytest_cache/
+demo/tools/work/

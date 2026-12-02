@@ -1,0 +1,164 @@
+[
+  {
+    "file": "family_beach.png",
+    "answer_object": "가족",
+    "answer_scene": "가족이랑 바다에서 물놀이하는 모습",
+    "accept_keywords": [
+      "물놀이"
+    ],
+    "hints": [
+      "가족이 뭘 하는지 맞혀 봐!"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "house.png",
+    "answer_object": "집",
+    "answer_scene": "우리 집",
+    "accept_keywords": [
+      "집"
+    ],
+    "hints": [
+      "우리 가족이 사는 곳이야"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "tree_swing.png",
+    "answer_object": "나무",
+    "answer_scene": "사과나무에 매단 그네",
+    "accept_keywords": [
+      "나무",
+      "그네"
+    ],
+    "hints": [
+      "나무에 뭐가 매달려 있게?"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "night_stars.png",
+    "answer_object": "밤하늘",
+    "answer_scene": "밤하늘에 별이 가득한 우리 동네",
+    "accept_keywords": [
+      "밤하늘",
+      "별"
+    ],
+    "hints": [
+      "밤에 하늘을 봤어"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "cat.png",
+    "answer_object": "고양이",
+    "answer_scene": "우리 집 고양이",
+    "accept_keywords": [
+      "고양이"
+    ],
+    "hints": [
+      "동물이야!"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "car.png",
+    "answer_object": "자동차",
+    "answer_scene": "아빠 차 타고 놀러 가기",
+    "accept_keywords": [
+      "자동차",
+      "차"
+    ],
+    "hints": [
+      "타는 거야"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "fish_sea.png",
+    "answer_object": "물고기",
+    "answer_scene": "바닷속 물고기",
+    "accept_keywords": [
+      "물고기"
+    ],
+    "hints": [
+      "물속에 사는 동물이야"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "snowman.png",
+    "answer_object": "눈사람",
+    "answer_scene": "눈 오는 날 눈사람 만들기",
+    "accept_keywords": [
+      "눈사람"
+    ],
+    "hints": [
+      "겨울에 만드는 거야"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "birthday_cake.png",
+    "answer_object": "케이크",
+    "answer_scene": "내 생일 파티 케이크",
+    "accept_keywords": [
+      "케이크",
+      "생일"
+    ],
+    "hints": [
+      "먹는 거야, 생일에!"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "rainbow.png",
+    "answer_object": "무지개",
+    "answer_scene": "비 그친 뒤 무지개",
+    "accept_keywords": [
+      "무지개"
+    ],
+    "hints": [
+      "비 온 다음에 떠"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "rocket.png",
+    "answer_object": "로켓",
+    "answer_scene": "우주로 여행 가는 로켓(상상 이야기)",
+    "accept_keywords": [
+      "로켓",
+      "우주선"
+    ],
+    "hints": [
+      "하늘 높이 날아가는 거야"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  },
+  {
+    "file": "flowers_picnic.png",
+    "answer_object": "꽃밭",
+    "answer_scene": "꽃밭으로 소풍 가는 날",
+    "accept_keywords": [
+      "소풍",
+      "꽃밭"
+    ],
+    "hints": [
+      "가족이랑 뭐 하는지 맞혀 봐"
+    ],
+    "source": "자체 제작 — Pillow 코드로 생성(scripts/make_sample_drawings.py, 2026-12-01)",
+    "license": "프로젝트 자체 저작물"
+  }
+]

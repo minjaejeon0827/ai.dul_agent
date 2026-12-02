@@ -1,0 +1,65 @@
+{
+ "engine": "x86",
+ "torch": "2.15.0+cu132",
+ "threads": 1,
+ "data": {
+  "train": 3429,
+  "train_from_quote_labels": 279,
+  "test(unseen phrases)": 1050,
+  "golden": 30
+ },
+ "results": {
+  "fp32": {
+   "state_dict_bytes": 4203805,
+   "torchscript_bytes": 4210832,
+   "test_accuracy": 0.5171,
+   "test_macro_f1": 0.4772,
+   "golden_top1_in_expected": 0.9333,
+   "agreement_with_fp32": 1.0,
+   "single_mean_ms": 0.2287,
+   "single_p95_ms": 0.3016,
+   "batch256_mean_ms": 4.225,
+   "size_ratio_vs_fp32": 1.0,
+   "speedup_single_vs_fp32": 1.0
+  },
+  "ptq_dynamic": {
+   "state_dict_bytes": 1054861,
+   "torchscript_bytes": 1067363,
+   "test_accuracy": 0.5171,
+   "test_macro_f1": 0.4769,
+   "golden_top1_in_expected": 0.9333,
+   "agreement_with_fp32": 0.9971,
+   "single_mean_ms": 0.0943,
+   "single_p95_ms": 0.1775,
+   "batch256_mean_ms": 2.2849,
+   "size_ratio_vs_fp32": 0.251,
+   "speedup_single_vs_fp32": 2.43
+  },
+  "ptq_static": {
+   "state_dict_bytes": 1060345,
+   "torchscript_bytes": 1071592,
+   "test_accuracy": 0.5181,
+   "test_macro_f1": 0.4778,
+   "golden_top1_in_expected": 0.9333,
+   "agreement_with_fp32": 0.98,
+   "single_mean_ms": 0.0642,
+   "single_p95_ms": 0.1223,
+   "batch256_mean_ms": 1.4518,
+   "size_ratio_vs_fp32": 0.252,
+   "speedup_single_vs_fp32": 3.56
+  },
+  "qat": {
+   "state_dict_bytes": 1060345,
+   "torchscript_bytes": 1072419,
+   "test_accuracy": 0.5248,
+   "test_macro_f1": 0.4908,
+   "golden_top1_in_expected": 0.9333,
+   "agreement_with_fp32": 0.9743,
+   "single_mean_ms": 0.0693,
+   "single_p95_ms": 0.1266,
+   "batch256_mean_ms": 1.4709,
+   "size_ratio_vs_fp32": 0.252,
+   "speedup_single_vs_fp32": 3.3
+  }
+ }
+}

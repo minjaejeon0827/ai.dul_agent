@@ -1,0 +1,201 @@
+"""애플리케이션 설정 모듈.
+
+모든 설정값을 환경변수(.env)에서 한 곳으로 읽어 오는 모듈입니다.
+Part 4 "9.2 설정값을 한 곳에 모으기" 원칙을 pydantic-settings로 확장했습니다.
+
+디자인 패턴:
+    - 싱글톤(Singleton): ``get_settings()`` 가 ``functools.lru_cache`` 로 감싸져 있어
+      프로세스 안에서 Settings 객체가 딱 하나만 만들어집니다.
+
+보안 원칙:
+    - API 키·DB 비밀번호·JWT 시크릿은 코드에 하드코딩하지 않습니다(시큐어코딩 가이드 "하드코드된 중요정보").
+    - 운영(production)에서 필수 비밀값이 비어 있으면 서버 기동을 막습니다(fail-closed).
+"""
+
+from __future__ import annotations
+
+import logging
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+# backend/ 디렉터리 (app 의 상위)
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """환경변수 기반 설정 객체.
+
+    Attributes:
+        env: 실행 환경. ``production`` 이면 Swagger 문서를 끄고 비밀값 검사를 강화합니다.
+        llm_provider: ``openai`` 또는 ``offline``. ``auto`` 면 OPENAI_API_KEY 유무로 결정합니다.
+        openai_model: 추천 선택·그림 추측에 쓰는 LLM (기본 gpt-6-luna).
+        embedding_model: 임베딩 모델 (기본 text-embedding-3-large).
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=str(BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ── 실행 환경 ────────────────────────────────────────────────
+    env: Literal["development", "test", "production"] = "development"
+    app_name: str = "아이들 에이전트 (Aidul Agent)"
+    app_version: str = "1.0.0"
+    log_level: str = "INFO"
+    log_json: bool = True
+
+    # ── 웹 보안 ──────────────────────────────────────────────────
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
+    allowed_hosts: str = "localhost,127.0.0.1,testserver"
+    api_keys: SecretStr = SecretStr("")  # 콤마 구분. 서비스 간 호출(챗봇·MCP)용
+    jwt_secret: SecretStr = SecretStr("")
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60
+    demo_username: str = "demo"
+    demo_password: SecretStr = SecretStr("")
+    max_request_bytes: int = 6 * 1024 * 1024
+    rate_limit_default: str = "120/minute"
+    rate_limit_recommend: str = "30/minute"
+    rate_limit_drawing: str = "40/minute"
+    rate_limit_login: str = "5/minute"
+    login_max_failures: int = 5
+    login_lock_minutes: int = 10
+
+    # ── LLM / 임베딩 ─────────────────────────────────────────────
+    llm_provider: Literal["auto", "openai", "offline"] = "auto"
+    openai_api_key: SecretStr = SecretStr("")
+    openai_base_url: str | None = None
+    openai_model: str = "gpt-6-luna"
+    openai_reasoning_effort: str = "low"
+    openai_timeout_s: float = 30.0
+    embedding_model: str = "text-embedding-3-large"
+    embedding_dimensions: int = 3072
+
+    # ── AI 보안 가드 (선택 연동) ──────────────────────────────────
+    kanana_safeguard_url: str | None = None  # vLLM 등 OpenAI 호환 서버 (kanana-safeguard-8b)
+    kanana_prompt_guard_url: str | None = None  # kanana-safeguard-prompt-2.1b
+    kanana_api_key: SecretStr = SecretStr("")
+    guard_fail_closed: bool = True
+
+    # ── 데이터 저장소 ────────────────────────────────────────────
+    mysql_host: str = "127.0.0.1"
+    mysql_port: int = 3306
+    mysql_user: str = "aidul"
+    mysql_password: SecretStr = SecretStr("")
+    mysql_database: str = "aidul"
+    mysql_unix_socket: str | None = None  # GCP Cloud SQL: /cloudsql/PROJECT:REGION:INSTANCE
+    mysql_pool_size: int = 10
+    use_mysql: bool = True
+
+    redis_url: str | None = "redis://127.0.0.1:6379/0"
+    celery_broker_url: str | None = None
+    celery_result_backend: str | None = None
+    job_runner: Literal["auto", "celery", "background"] = "auto"
+
+    # ── 데이터 경로 ──────────────────────────────────────────────
+    quotes_path: Path = BACKEND_DIR / "data" / "quotes" / "quotes.json"
+    index_dir: Path = BACKEND_DIR / "data" / "index"
+    reports_dir: Path = BACKEND_DIR / "reports"
+    static_dir: Path = BACKEND_DIR / "static"
+    font_path: str = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+    topic_classifier_path: Path | None = None  # quantization/ 에서 만든 int8 모델(선택)
+
+    # ── 추천·그림 놀이 파라미터 ──────────────────────────────────
+    retrieval_top_k: int = 20
+    candidate_k: int = 8
+    max_summary_chars: int = 1000
+    drawing_max_bytes: int = 5 * 1024 * 1024
+    drawing_max_side: int = 4096
+    drawing_llm_side: int = 1024
+    drawing_max_guesses: int = 3
+    drawing_session_ttl_s: int = 1800
+
+    # ── 외부 Open API 키 ─────────────────────────────────────────
+    data_go_kr_service_key: SecretStr = SecretStr("")
+    kosis_api_key: SecretStr = SecretStr("")
+    careernet_api_key: SecretStr = SecretStr("")
+    easylaw_api_key: SecretStr = SecretStr("")
+    openapi_timeout_s: float = 10.0
+    openapi_cache_ttl_s: int = 3600
+
+    # ── 검증기 ───────────────────────────────────────────────────
+    @field_validator("log_level")
+    @classmethod
+    def _upper_log_level(cls, value: str) -> str:
+        """로그 레벨 문자열을 대문자로 정규화합니다."""
+        return value.upper()
+
+    @model_validator(mode="after")
+    def _check_production_secrets(self) -> "Settings":
+        """운영 환경에서 필수 비밀값이 비어 있으면 기동을 막습니다(fail-closed)."""
+        if self.env == "production":
+            missing = [
+                name
+                for name, value in (
+                    ("JWT_SECRET", self.jwt_secret),
+                    ("API_KEYS", self.api_keys),
+                    ("MYSQL_PASSWORD", self.mysql_password),
+                )
+                if not value.get_secret_value()
+            ]
+            if missing:
+                raise ValueError(f"운영 환경 필수 비밀값 누락: {', '.join(missing)}")
+            if "*" in self.cors_origins:
+                raise ValueError("운영 환경에서는 CORS_ORIGINS='*' 를 허용하지 않습니다.")
+        return self
+
+    # ── 편의 속성 ────────────────────────────────────────────────
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """CORS 허용 출처 목록."""
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_hosts_list(self) -> list[str]:
+        """TrustedHostMiddleware 허용 호스트 목록."""
+        return [h.strip() for h in self.allowed_hosts.split(",") if h.strip()]
+
+    @property
+    def api_keys_set(self) -> set[str]:
+        """서비스 간 호출용 API 키 집합."""
+        raw = self.api_keys.get_secret_value()
+        return {k.strip() for k in raw.split(",") if k.strip()}
+
+    @property
+    def effective_llm_provider(self) -> Literal["openai", "offline"]:
+        """``auto`` 를 실제 공급자로 해석합니다. 키가 없으면 오프라인(규칙 기반) 엔진을 씁니다."""
+        if self.llm_provider == "auto":
+            return "openai" if self.openai_api_key.get_secret_value() else "offline"
+        return self.llm_provider
+
+    @property
+    def is_production(self) -> bool:
+        """운영 환경 여부."""
+        return self.env == "production"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Settings 싱글톤을 반환합니다.
+
+    Returns:
+        Settings: 프로세스 전역에서 공유하는 설정 객체.
+
+    Raises:
+        ValueError: 운영 환경에서 필수 비밀값이 누락된 경우.
+    """
+    try:
+        settings = Settings()
+        logger.debug("설정 로드 완료 env=%s llm=%s", settings.env, settings.effective_llm_provider)
+        return settings
+    except Exception:
+        logger.exception("설정 로드 실패 — 환경변수를 확인하세요.")
+        raise

@@ -1,0 +1,10 @@
+@import url("../../../frontend/node_modules/@fontsource/noto-sans-kr/400.css");
+@import url("../../../frontend/node_modules/@fontsource/noto-sans-kr/700.css");
+@import url("../../../frontend/node_modules/@fontsource/noto-serif-kr/600.css");
+:root { --ink:#1f2b4d; --soft:#4a5675; --paper:#f2f5f3; --sheet:#fff; --crayon:#ffc531; --leaf:#2e8b66; --rule:#d7dfe3; }
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; background:var(--paper); color:var(--ink); font-family:"Noto Sans KR",sans-serif; word-break:keep-all; }
+.mark { display:inline-block; width:14px; height:26px; background:var(--ink); clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%); vertical-align:-4px; margin-right:10px; }
+.top { display:flex; align-items:center; padding:26px 56px 0; font-weight:700; font-size:20px; }
+.top span.sub { margin-left:auto; font-weight:400; font-size:15px; color:var(--soft); }
+h1 { margin:0; letter-spacing:-0.02em; }

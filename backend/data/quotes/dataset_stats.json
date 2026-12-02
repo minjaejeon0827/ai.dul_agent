@@ -1,0 +1,27 @@
+{
+  "servable_quotes": 65,
+  "review_required": 6,
+  "topic_coverage(중복 집계 아님: 주제별 태그 수)": {
+    "CAREER": 24,
+    "SELF": 20,
+    "EMOTION": 21,
+    "STUDY": 21,
+    "FAMILY": 15,
+    "FRIEND": 18
+  },
+  "message_coverage": {
+    "BE_YOURSELF": 15,
+    "SMALL_START": 7,
+    "HOPE": 18,
+    "GROWTH": 15,
+    "SELF_ACCEPT": 14,
+    "COMFORT": 6,
+    "REST": 8,
+    "RELATION": 19,
+    "HELP": 3,
+    "EFFORT": 3
+  },
+  "min_topic_count": 15,
+  "self_translated": 47,
+  "korean_original": 18
+}

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "aidul-agent": {
+      "command": "python",
+      "args": ["-m", "app.mcp_server.server"],
+      "cwd": "/ABSOLUTE/PATH/TO/aidul-agent/backend",
+      "env": {
+        "AIDUL_MCP_API_BASE_URL": "https://YOUR-CLOUD-RUN-URL",
+        "AIDUL_MCP_API_KEY": "<Secret Manager 에서 받은 서비스 API 키>",
+        "AIDUL_MCP_IMAGE_DIR": "/ABSOLUTE/PATH/TO/drawings"
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+# 아이들 에이전트 — 운영 의존성(버전 고정). 사용 금지: sqlalchemy, sqlite, flask, django, gradio, streamlit, onnx, tensorrt, triton
+# 웹·API
+fastapi==0.165.0
+starlette==1.7.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.32
+pydantic==2.13.5
+pydantic-settings==2.16.3
+httpx==0.29.0
+# 보안
+slowapi==0.1.10
+limits==5.8.0
+secure==2.0.2
+nh3==0.3.8
+PyJWT==2.15.0
+passlib==1.9.5
+argon2-cffi==25.1.0
+defusedxml==0.7.1
+presidio_analyzer==2.2.366
+presidio_anonymizer==2.2.366
+# 데이터 저장소(MySQL: PyMySQL 직접 사용, ORM 미사용) · 세션·작업 큐
+PyMySQL==1.2.4
+DBUtils==3.2.0
+redis==8.2.0
+celery==5.7.0
+# AI·RAG
+langgraph==1.2.24
+langchain-core==1.8.5
+langchain-openai==1.8.5
+openai==3.61.0
+faiss-cpu==1.16.0
+rank-bm25==0.2.2
+kiwipiepy==0.25.1
+numpy==2.4.6
+pillow==13.0.0
+# MCP 서버
+mcp==2.3.0
+PyYAML==6.0.3
+# 양자화 주제 분류기(torch)는 선택 기능이라 requirements-ml.txt 로 분리했습니다.

@@ -1,0 +1,369 @@
+"""데이터 저장소(Repository) — MySQL 구현과 메모리 구현.
+
+디자인 패턴:
+    - 전략(Strategy) + 리포지토리: 서비스 계층은 ``DataStore`` 인터페이스만 사용합니다.
+      운영·E2E 는 ``MySQLStore``, 단위 테스트는 ``MemoryStore`` 를 주입합니다(FastAPI Depends 로 교체 가능).
+
+SQL 인젝션 방어:
+    모든 쿼리는 ``%s`` 파라미터 바인딩만 사용합니다(문자열 포매팅으로 SQL 을 만들지 않음).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+from abc import ABC, abstractmethod
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from app.db.mysql import MySQLPool
+from app.schemas.quotes import MESSAGE_LABELS, TOPIC_LABELS, Quote
+
+logger = logging.getLogger(__name__)
+
+CAUTION_LABELS = {
+    "GRIEF": ("상실·애도", "가족·친구·반려동물을 잃은 상황 — 다시 만남·긍정·행복을 말하는 문구 제외"),
+    "PRESSURE": ("학업·성과 압박", "성적·시험 압박이 큰 상황 — 공부를 재촉하거나 즐기라는 문구 제외"),
+    "FAMILY_CONFLICT": ("가족 갈등 직후", "부모·형제와 다툰 직후 — 부모 편들기·훈계로 들리는 문구 제외"),
+    "UNSAFE_HOME": ("가정이 안전하지 않음", "집이 무섭거나 폭력이 언급된 상황 — '집이 최고' 류 문구 제외"),
+    "BULLYING": ("따돌림·괴롭힘 피해", "피해 학생에게 탓·인내를 요구하는 문구 제외"),
+    "SELF_BLAME": ("강한 자책", "더 노력하라는 문구 제외"),
+    "EXHAUSTION": ("심한 지침", "행동을 재촉하는 문구 제외"),
+    "TOXIC_POSITIVITY": ("감정 축소 위험", "슬픔·실망 직후 긍정을 강요하는 문구 제외"),
+    "CLEAR_CAUSE": ("원인이 분명한 고민", "사용자가 '이유 없이'라고 말하지 않았으면 '이유 없는 괴로움' 공감 문구 제외"),
+}
+
+
+class DataStore(ABC):
+    """저장소 인터페이스."""
+
+    backend: str = "base"
+
+    # ── 문구 ──
+    @abstractmethod
+    def sync_quotes(self, quotes: list[Quote]) -> int: ...
+
+    # ── 추천·리포트 ──
+    @abstractmethod
+    def ensure_conversation(self, conversation_id: str) -> None: ...
+    @abstractmethod
+    def find_recommendation(self, conversation_id: str | None, summary_hash: str) -> dict | None: ...
+    @abstractmethod
+    def save_recommendation(self, rec: dict) -> None: ...
+    @abstractmethod
+    def get_recommendation(self, recommendation_id: str) -> dict | None: ...
+    @abstractmethod
+    def save_report(self, report: dict) -> None: ...
+    @abstractmethod
+    def get_report(self, report_id: str) -> dict | None: ...
+
+    # ── 그림 놀이 메타 ──
+    @abstractmethod
+    def upsert_drawing_session(self, meta: dict) -> None: ...
+
+    # ── 감사·작업·사용자 ──
+    @abstractmethod
+    def add_guard_event(self, event: dict) -> None: ...
+    @abstractmethod
+    def create_job(self, job: dict) -> None: ...
+    @abstractmethod
+    def update_job(self, job_id: str, **fields: Any) -> None: ...
+    @abstractmethod
+    def get_job(self, job_id: str) -> dict | None: ...
+    @abstractmethod
+    def get_user(self, username: str) -> dict | None: ...
+    @abstractmethod
+    def upsert_user(self, username: str, password_hash: str, role: str = "demo") -> None: ...
+    @abstractmethod
+    def record_login(self, username: str, success: bool, max_failures: int, lock_minutes: int) -> None: ...
+    @abstractmethod
+    def counts(self) -> dict[str, int]: ...
+
+    # ── 비동기 래퍼(블로킹 DB 호출을 스레드로 위임) ──
+    async def arun(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """동기 메서드를 스레드 풀에서 실행합니다."""
+        return await asyncio.to_thread(getattr(self, method), *args, **kwargs)
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class MemoryStore(DataStore):
+    """테스트·오프라인용 메모리 저장소(스레드 안전)."""
+
+    backend = "memory"
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.quotes: dict[str, dict] = {}
+        self.conversations: set[str] = set()
+        self.recommendations: dict[str, dict] = {}
+        self.reports: dict[str, dict] = {}
+        self.drawing_sessions: dict[str, dict] = {}
+        self.guard_events: list[dict] = []
+        self.jobs: dict[str, dict] = {}
+        self.users: dict[str, dict] = {}
+
+    def sync_quotes(self, quotes: list[Quote]) -> int:
+        with self._lock:
+            for q in quotes:
+                self.quotes[q.quote_id] = q.model_dump()
+        return len(quotes)
+
+    def ensure_conversation(self, conversation_id: str) -> None:
+        with self._lock:
+            self.conversations.add(conversation_id)
+
+    def find_recommendation(self, conversation_id: str | None, summary_hash: str) -> dict | None:
+        with self._lock:
+            for rec in reversed(list(self.recommendations.values())):
+                if rec["summary_hash"] == summary_hash and rec.get("conversation_id") == conversation_id and conversation_id:
+                    return dict(rec)
+        return None
+
+    def save_recommendation(self, rec: dict) -> None:
+        with self._lock:
+            self.recommendations[rec["recommendation_id"]] = {**rec, "created_at": _now().isoformat()}
+
+    def get_recommendation(self, recommendation_id: str) -> dict | None:
+        with self._lock:
+            rec = self.recommendations.get(recommendation_id)
+            return dict(rec) if rec else None
+
+    def save_report(self, report: dict) -> None:
+        with self._lock:
+            self.reports[report["report_id"]] = {**report, "created_at": _now().isoformat()}
+
+    def get_report(self, report_id: str) -> dict | None:
+        with self._lock:
+            rep = self.reports.get(report_id)
+            return dict(rep) if rep else None
+
+    def upsert_drawing_session(self, meta: dict) -> None:
+        with self._lock:
+            self.drawing_sessions[meta["session_id"]] = {**self.drawing_sessions.get(meta["session_id"], {}), **meta}
+
+    def add_guard_event(self, event: dict) -> None:
+        with self._lock:
+            self.guard_events.append({**event, "created_at": _now().isoformat()})
+
+    def create_job(self, job: dict) -> None:
+        with self._lock:
+            self.jobs[job["job_id"]] = {**job, "created_at": _now().isoformat()}
+
+    def update_job(self, job_id: str, **fields: Any) -> None:
+        with self._lock:
+            if job_id in self.jobs:
+                self.jobs[job_id].update(fields)
+
+    def get_job(self, job_id: str) -> dict | None:
+        with self._lock:
+            job = self.jobs.get(job_id)
+            return dict(job) if job else None
+
+    def get_user(self, username: str) -> dict | None:
+        with self._lock:
+            user = self.users.get(username)
+            return dict(user) if user else None
+
+    def upsert_user(self, username: str, password_hash: str, role: str = "demo") -> None:
+        with self._lock:
+            self.users[username] = {"username": username, "password_hash": password_hash, "role": role,
+                                    "is_active": 1, "failed_login_count": 0, "locked_until": None}
+
+    def record_login(self, username: str, success: bool, max_failures: int, lock_minutes: int) -> None:
+        with self._lock:
+            user = self.users.get(username)
+            if not user:
+                return
+            if success:
+                user["failed_login_count"], user["locked_until"] = 0, None
+            else:
+                user["failed_login_count"] += 1
+                if user["failed_login_count"] >= max_failures:
+                    user["locked_until"] = _now() + timedelta(minutes=lock_minutes)
+
+    def counts(self) -> dict[str, int]:
+        with self._lock:
+            return {"quotes": len(self.quotes), "recommendations": len(self.recommendations),
+                    "reports": len(self.reports), "drawing_sessions": len(self.drawing_sessions),
+                    "guard_events": len(self.guard_events), "jobs": len(self.jobs)}
+
+
+class MySQLStore(DataStore):
+    """MySQL(PyMySQL) 저장소."""
+
+    backend = "mysql"
+
+    def __init__(self, pool: MySQLPool) -> None:
+        self.pool = pool
+
+    def seed_codes(self) -> None:
+        """주제·메시지·주의 코드 테이블을 채웁니다(멱등)."""
+        self.pool.execute_many(
+            "INSERT INTO topics (code, label, description) VALUES (%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE label=VALUES(label), description=VALUES(description)",
+            [(c, l, f"수집·라벨링 주제: {l}") for c, l in TOPIC_LABELS.items()],
+        )
+        self.pool.execute_many(
+            "INSERT INTO message_tags (code, label, definition) VALUES (%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE label=VALUES(label)",
+            [(c, l, f"문장이 전하는 메시지: {l}") for c, l in MESSAGE_LABELS.items()],
+        )
+        self.pool.execute_many(
+            "INSERT INTO caution_tags (code, label, definition) VALUES (%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE label=VALUES(label), definition=VALUES(definition)",
+            [(c, l, d) for c, (l, d) in CAUTION_LABELS.items()],
+        )
+
+    def sync_quotes(self, quotes: list[Quote]) -> int:
+        """JSON 원천 데이터를 MySQL 로 동기화합니다(태그 테이블 포함)."""
+        self.seed_codes()
+        rows = [
+            (q.quote_id, q.text, q.original_text, q.original_language, q.author, q.author_death_year, q.work_title,
+             q.source_type, q.source_detail, q.source_url, q.translator, q.translation_type, q.meaning,
+             json.dumps(q.suitable_situations, ensure_ascii=False), q.caution_note, q.difficulty, q.rights_basis,
+             q.usage_status, q.review_status, int(q.servable), q.collected_at)
+            for q in quotes
+        ]
+        self.pool.execute_many(
+            "INSERT INTO quotes (quote_id,text,original_text,original_language,author,author_death_year,work_title,"
+            "source_type,source_detail,source_url,translator,translation_type,meaning,suitable_situations,caution_note,"
+            "difficulty,rights_basis,usage_status,review_status,servable,collected_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE text=VALUES(text), meaning=VALUES(meaning), servable=VALUES(servable), "
+            "usage_status=VALUES(usage_status), review_status=VALUES(review_status), caution_note=VALUES(caution_note), "
+            "suitable_situations=VALUES(suitable_situations)",
+            rows,
+        )
+        ids = [q.quote_id for q in quotes]
+        with self.pool.connection() as conn, conn.cursor() as cur:
+            placeholders = ",".join(["%s"] * len(ids))
+            for table in ("quote_topic_tags", "quote_message_tags", "quote_caution_tags"):
+                cur.execute(f"DELETE FROM {table} WHERE quote_id IN ({placeholders})", ids)  # nosec B608 - 테이블명은 상수
+            cur.executemany("INSERT INTO quote_topic_tags VALUES (%s,%s)",
+                            [(q.quote_id, t) for q in quotes for t in q.topic_tags])
+            cur.executemany("INSERT INTO quote_message_tags VALUES (%s,%s)",
+                            [(q.quote_id, m) for q in quotes for m in q.message_tags])
+            cur.executemany("INSERT INTO quote_caution_tags VALUES (%s,%s)",
+                            [(q.quote_id, c) for q in quotes for c in q.caution_tags])
+        logger.info("MySQL 문구 동기화 %d건", len(quotes))
+        return len(quotes)
+
+    def ensure_conversation(self, conversation_id: str) -> None:
+        self.pool.execute("INSERT IGNORE INTO conversations (conversation_id) VALUES (%s)", (conversation_id,))
+
+    def find_recommendation(self, conversation_id: str | None, summary_hash: str) -> dict | None:
+        if not conversation_id:
+            return None
+        row = self.pool.fetch_one(
+            "SELECT * FROM recommendations WHERE conversation_id=%s AND summary_hash=%s "
+            "ORDER BY created_at DESC LIMIT 1", (conversation_id, summary_hash))
+        return self._decode_rec(row)
+
+    def save_recommendation(self, rec: dict) -> None:
+        self.pool.execute(
+            "INSERT INTO recommendations (recommendation_id, conversation_id, summary_hash, masked_summary, quote_id, "
+            "status, reason, matched_topics, matched_messages, engine, latency_ms) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (rec["recommendation_id"], rec.get("conversation_id"), rec["summary_hash"], rec["masked_summary"],
+             rec.get("quote_id"), rec["status"], rec.get("reason"),
+             json.dumps(rec.get("matched_topics", []), ensure_ascii=False),
+             json.dumps(rec.get("matched_messages", []), ensure_ascii=False), rec["engine"], rec["latency_ms"]),
+        )
+
+    @staticmethod
+    def _decode_rec(row: dict | None) -> dict | None:
+        if not row:
+            return None
+        out = dict(row)
+        for key in ("matched_topics", "matched_messages"):
+            if isinstance(out.get(key), str):
+                out[key] = json.loads(out[key])
+        if isinstance(out.get("created_at"), datetime):
+            out["created_at"] = out["created_at"].isoformat()
+        return out
+
+    def get_recommendation(self, recommendation_id: str) -> dict | None:
+        return self._decode_rec(self.pool.fetch_one(
+            "SELECT * FROM recommendations WHERE recommendation_id=%s", (recommendation_id,)))
+
+    def save_report(self, report: dict) -> None:
+        self.pool.execute(
+            "INSERT INTO reports (report_id, conversation_id, recommendation_id, title) VALUES (%s,%s,%s,%s)",
+            (report["report_id"], report.get("conversation_id"), report["recommendation_id"], report["title"]))
+
+    def get_report(self, report_id: str) -> dict | None:
+        row = self.pool.fetch_one("SELECT * FROM reports WHERE report_id=%s", (report_id,))
+        if row and isinstance(row.get("created_at"), datetime):
+            row["created_at"] = row["created_at"].isoformat()
+        return row
+
+    def upsert_drawing_session(self, meta: dict) -> None:
+        self.pool.execute(
+            "INSERT INTO drawing_sessions (session_id, status, guesses_used, used_hint, outcome, ended_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE status=VALUES(status), "
+            "guesses_used=VALUES(guesses_used), used_hint=VALUES(used_hint), outcome=VALUES(outcome), "
+            "ended_at=VALUES(ended_at)",
+            (meta["session_id"], meta["status"], meta.get("guesses_used", 0), int(meta.get("used_hint", False)),
+             meta.get("outcome"), meta.get("ended_at")))
+
+    def add_guard_event(self, event: dict) -> None:
+        self.pool.execute(
+            "INSERT INTO guard_events (request_id, graph, guard, verdict, category, detail) VALUES (%s,%s,%s,%s,%s,%s)",
+            (event["request_id"], event["graph"], event["guard"], event["verdict"], event.get("category"),
+             (event.get("detail") or "")[:300]))
+
+    def create_job(self, job: dict) -> None:
+        self.pool.execute(
+            "INSERT INTO jobs (job_id, job_type, status, progress, params, created_by) VALUES (%s,%s,%s,%s,%s,%s)",
+            (job["job_id"], job["job_type"], job["status"], job.get("progress", 0),
+             json.dumps(job.get("params", {}), ensure_ascii=False), job["created_by"]))
+
+    def update_job(self, job_id: str, **fields: Any) -> None:
+        allowed = {"status", "progress", "result_path", "error"}
+        sets = [(k, v) for k, v in fields.items() if k in allowed]
+        if not sets:
+            return
+        clause = ", ".join(f"{k}=%s" for k, _ in sets)  # 컬럼명은 화이트리스트에서만 옴
+        self.pool.execute(f"UPDATE jobs SET {clause} WHERE job_id=%s", [v for _, v in sets] + [job_id])  # nosec B608
+
+    def get_job(self, job_id: str) -> dict | None:
+        row = self.pool.fetch_one("SELECT * FROM jobs WHERE job_id=%s", (job_id,))
+        if row and isinstance(row.get("params"), str):
+            row["params"] = json.loads(row["params"])
+        return row
+
+    def get_user(self, username: str) -> dict | None:
+        return self.pool.fetch_one("SELECT * FROM users WHERE username=%s", (username,))
+
+    def upsert_user(self, username: str, password_hash: str, role: str = "demo") -> None:
+        self.pool.execute(
+            "INSERT INTO users (username, password_hash, role) VALUES (%s,%s,%s) "
+            "ON DUPLICATE KEY UPDATE password_hash=VALUES(password_hash), role=VALUES(role)",
+            (username, password_hash, role))
+
+    def record_login(self, username: str, success: bool, max_failures: int, lock_minutes: int) -> None:
+        if success:
+            self.pool.execute("UPDATE users SET failed_login_count=0, locked_until=NULL WHERE username=%s", (username,))
+        else:
+            self.pool.execute(
+                "UPDATE users SET failed_login_count=failed_login_count+1, "
+                "locked_until=IF(failed_login_count>=%s, DATE_ADD(UTC_TIMESTAMP(), INTERVAL %s MINUTE), locked_until) "  # MySQL은 SET 을 왼쪽부터 평가(이미 +1 반영)
+                
+                "WHERE username=%s", (max_failures, lock_minutes, username))
+
+    def counts(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for table in ("quotes", "recommendations", "reports", "drawing_sessions", "guard_events", "jobs"):
+            row = self.pool.fetch_one(f"SELECT COUNT(*) AS n FROM {table}")  # nosec B608 - 상수 테이블명
+            out[table] = int(row["n"]) if row else 0
+        return out
+
+
+def utcnow() -> datetime:
+    """UTC 현재 시각(naive) — 잠금 시간 비교용."""
+    return _now()

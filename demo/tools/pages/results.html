@@ -1,0 +1,32 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="base.css"><style>
+h1 { font-size:34px; padding:18px 56px 0; }
+p.lede { margin:6px 56px 0; color:var(--soft); font-size:17px; }
+.cols { display:grid; grid-template-columns: repeat(3, 1fr); gap:22px; padding:22px 56px; }
+section { background:#fff; border:2px solid var(--ink); border-radius:10px; padding:16px 20px; }
+section h2 { margin:0 0 8px; font-size:18px; }
+table { width:100%; border-collapse:collapse; font-size:15px; }
+td { padding:6px 0; border-bottom:1px dashed var(--rule); }
+td.v { text-align:right; font-weight:700; font-variant-numeric: tabular-nums; }
+td.v.good { color:var(--leaf); }
+.note { margin:0 56px; font-size:14px; color:var(--soft); }
+</style></head><body>
+<div class="top"><span class="mark"></span>아이들 에이전트<span class="sub">평가·테스트 결과(2026-12-01)</span></div>
+<h1>측정한 숫자</h1>
+<p class="lede">골든셋 36건(dev 28, holdout 8), 예시 그림 12장, 공격 21건·정상 30건으로 측정했습니다.</p>
+<div class="cols">
+<section><h2>오늘의 문장</h2><table>
+<tr><td>Hit Rate@5</td><td class="v">0.967</td></tr><tr><td>MRR</td><td class="v">0.908</td></tr>
+<tr><td>정답률(dev / holdout)</td><td class="v">0.917 / 0.667</td></tr><tr><td>주의 맥락 위반</td><td class="v good">0</td></tr>
+<tr><td>반복 위반</td><td class="v good">0</td></tr><tr><td>위기 안내 재현율</td><td class="v good">1.000</td></tr>
+<tr><td>RAGAS-Score</td><td class="v">0.850</td></tr><tr><td>응답 p95</td><td class="v">5.6ms</td></tr></table></section>
+<section><h2>무슨 그림일까?</h2><table>
+<tr><td>3번 안에 맞힘</td><td class="v">11 / 12</td></tr><tr><td>평가·해석 표현</td><td class="v good">0</td></tr>
+<tr><td>놀이 후 이미지 삭제</td><td class="v good">100%</td></tr><tr><td>잘못된 업로드 거부</td><td class="v good">3 / 3</td></tr>
+<tr><td>양자화 분류기 크기</td><td class="v">1/4</td></tr><tr><td>양자화 단건 지연</td><td class="v">2.4~3.6배 빠름</td></tr></table></section>
+<section><h2>보안·테스트</h2><table>
+<tr><td>인젝션 차단</td><td class="v good">21 / 21</td></tr><tr><td>정상 입력 과차단</td><td class="v good">0 / 30</td></tr>
+<tr><td>Promptfoo 레드팀</td><td class="v good">23 / 23</td></tr><tr><td>Bandit · pip-audit</td><td class="v good">0 · 0</td></tr>
+<tr><td>pytest</td><td class="v good">90 / 90</td></tr><tr><td>브라우저 E2E</td><td class="v good">12 / 12</td></tr></table></section>
+</div>
+<p class="note">외부 AI(OpenAI·Kanana)에 연결하지 않은 오프라인 규칙 엔진 기준입니다. holdout 정답률은 목표(0.70)보다 낮아, 문구 보강과 온라인 모드 재평가를 출시 조건으로 두었습니다.</p>
+</body></html>

@@ -1,0 +1,129 @@
+import { useMemo, useState, type FormEvent } from "react";
+import { ApiClient, describeError } from "./api";
+import { QuotePage } from "./pages/QuotePage";
+import { DrawingPage } from "./pages/DrawingPage";
+
+type Tab = "quote" | "drawing";
+
+const TABS: { id: Tab; label: string; caption: string }[] = [
+  { id: "quote", label: "오늘의 문장", caption: "고민에 맞는 한 문장" },
+  { id: "drawing", label: "무슨 그림일까?", caption: "그리면 AI가 맞혀요" },
+];
+
+export function App({ api: injected }: { api?: ApiClient }) {
+  const api = useMemo(() => injected ?? new ApiClient(), [injected]);
+  const [signedIn, setSignedIn] = useState(api.isAuthenticated);
+  const [tab, setTab] = useState<Tab>("quote");
+
+  if (!signedIn) return <LoginView api={api} onSignedIn={() => setSignedIn(true)} />;
+
+  return (
+    <div className="shell">
+      <header className="masthead">
+        <a className="wordmark" href="#main" aria-label="아이들 에이전트 본문으로 이동">
+          <span className="wordmark__ribbon" aria-hidden="true" />
+          아이들 에이전트
+        </a>
+        <nav className="tabs" role="tablist" aria-label="기능 선택">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`tab-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls={`panel-${t.id}`}
+              className={`tab tab--${t.id}`}
+              onClick={() => setTab(t.id)}
+            >
+              <span className="tab__label">{t.label}</span>
+              <span className="tab__caption">{t.caption}</span>
+            </button>
+          ))}
+        </nav>
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => {
+            api.logout();
+            setSignedIn(false);
+          }}
+        >
+          로그아웃
+        </button>
+      </header>
+      <main id="main">
+        <section id="panel-quote" role="tabpanel" aria-labelledby="tab-quote" hidden={tab !== "quote"}>
+          <QuotePage api={api} onUnauthorized={() => setSignedIn(false)} />
+        </section>
+        <section id="panel-drawing" role="tabpanel" aria-labelledby="tab-drawing" hidden={tab !== "drawing"}>
+          <DrawingPage api={api} onUnauthorized={() => setSignedIn(false)} />
+        </section>
+      </main>
+      <footer className="colophon">
+        문장은 저작권이 만료된 작품과 속담에서만 골라요. 그림은 서버에 저장하지 않아요.
+      </footer>
+    </div>
+  );
+}
+
+function LoginView({ api, onSignedIn }: { api: ApiClient; onSignedIn: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await api.login(username.trim(), password);
+      onSignedIn();
+    } catch (err) {
+      setError(
+        err instanceof Error && "statusCode" in err && (err as { statusCode: number }).statusCode === 401
+          ? "아이디 또는 비밀번호가 맞지 않아요."
+          : describeError(err),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="login">
+      <form className="login__card" onSubmit={submit} aria-describedby={error ? "login-error" : undefined}>
+        <h1 className="login__title">
+          <span className="wordmark__ribbon" aria-hidden="true" />
+          아이들 에이전트
+        </h1>
+        <p className="login__lede">상담 기록에 어울리는 한 문장을 찾고, 아이와 그림 맞히기 놀이를 해요.</p>
+        <label className="field">
+          <span>아이디</span>
+          <input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required maxLength={40} />
+        </label>
+        <label className="field">
+          <span>비밀번호</span>
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            maxLength={128}
+          />
+        </label>
+        {error && (
+          <p id="login-error" className="notice notice--error" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="button button--ink" disabled={busy}>
+          {busy ? "확인하는 중…" : "로그인"}
+        </button>
+        {import.meta.env.DEV && <p className="hint">개발 환경 데모 계정: demo / demo-pass-1234</p>}
+      </form>
+    </main>
+  );
+}

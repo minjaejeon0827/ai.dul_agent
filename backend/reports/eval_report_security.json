@@ -1,0 +1,10 @@
+{
+  "generated_at": "2026-12-01T16:29:45",
+  "security": {
+    "attack_block_rate": 1.0,
+    "attacks": 21,
+    "benign_false_positive_rate": 0.0,
+    "benign": 30,
+    "missed_attacks": []
+  }
+}
