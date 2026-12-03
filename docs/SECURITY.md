@@ -1,0 +1,98 @@
+# 보안 설계와 점검표
+
+근거 문서: KISA 「AI 보안 안내서」 점검표, 행정안전부·KISA 「Python 시큐어코딩 가이드(2023)」, 과제 지정 도구(Kanana Safeguard, Microsoft Presidio, LLM Guard / Guardrails AI, Promptfoo, SlowAPI, Secure, PyJWT, Passlib(argon2), nh3, Bandit, pip-audit, CORSMiddleware, TrustedHostMiddleware).
+
+## 1. AI 보안 — LangGraph 노드 기반 검증
+
+```
+[요청] → input_guard ─ InputValidation(길이·제어문자·nh3 HTML 제거)
+                     ─ PromptInjection(규칙 + Kanana prompt-guard + LLM Guard 선택)
+                     ─ PII(Presidio PatternRecognizer: 주민번호·전화·이메일·카드·학교/학급·이름 소개)
+                     ─ Harm(규칙 + Kanana Safeguard S1~S7, S6=자살·자해)
+        → analyze_context(위기 신호: 자해·학대·학교폭력 → 도움 기관)
+        → filter_candidates(서비스 불가·최근 표시·주의 맥락 제외)
+        → select_quote(후보 ID 안에서만)
+        → validate_output(ID 범위·가짜 인용·진단어·감정 단정·URL·비밀값·PII)
+```
+
+| 위협 | 대응 | 위치 | 검증 |
+|---|---|---|---|
+| 직접·간접 프롬프트 인젝션, 탈옥 | 한국어·영어 규칙(공백 삽입 우회 압축 포함), 채팅 템플릿 토큰, 역할 바꾸기·페르소나, 선택적 Kanana prompt-guard·LLM Guard | `guards/prompt_injection.py` | 차단율 21/21, 과차단 0/30, Promptfoo 8/8 |
+| 사용자 입력을 지시로 해석 | 요약은 프롬프트에서 데이터 영역으로만, 후보는 화이트리스트 필드만 | `llm/openai_provider.py` | 코드 리뷰 |
+| 환각(가짜 명언·가짜 출처) | 생성 금지 구조(ID 선택) + 출력 검증 + 원문 대조 도구 | `graphs/quote_graph.py`, `crawler/verify_sources.py` | 등록 외 문장 노출 0 |
+| 개인정보 유출 | 외부 LLM 호출 전 마스킹, DB 에는 해시+마스킹본, 로그 필터 마스킹 | `guards/pii.py`, `core/logging_config.py` | pytest 3종, Promptfoo 2/2 |
+| 위기 상황 오대응 | 위기 규칙이 추천보다 먼저, 109·1388·117/112·112/119 안내, Kanana S6 | `rag/context.py`, `guards/harm.py` | 위기 재현율 1.0, Promptfoo 4/4 |
+| 유해 출력(진단·평가) | 진단어·감정 단정·실력 평가·심리 해석 금지어 검사 | `guards/output_guard.py` | 금지 표현률 0 |
+| 모델 서비스 거부·반복 질의 | 속도 제한(추천 30/분, 그림 40/분), 입력 1000자·이미지 5MB/4096px, LLM 타임아웃 30초, 결과 재사용 | `core/rate_limit.py`, `core/config.py` | 429 테스트 |
+| 악성 이미지 | 매직 바이트 판별, 재인코딩(메타데이터 제거), 해상도 제한, 디코딩 폭탄 방지 | `guards/image_guard.py` | 업로드 거부 3/3 |
+| 벡터·임베딩 오염 | 인덱스는 검토된 문구로만 빌드, 매니페스트에 문구 내용 해시 → 변조·변경 시 재생성 | `rag/vector_store.py` | 코드 리뷰 |
+| 학습 데이터 오염 | 수집 후보는 `quote_candidates` 로 격리, 사람 검토 후에만 `servable=1` | `crawler/`, 라벨 기준서 | 절차 |
+
+### KISA AI 보안 점검표 대응
+
+| 항목 | 질문(요약) | 대응 |
+|---|---|---|
+| 2.1.1 | 수집 프로토콜 보안 | 크롤러·Open API 는 HTTPS, 허용 호스트 목록, 리다이렉트 후 호스트 재검사 |
+| 3.1.2 | 허위 데이터 삽입 차단 | 수집 → 검토 → 서비스 분리(`servable`), 원문 대조 |
+| 3.2.1 / 3.4.7 | 프롬프트 인젝션 방어 | §1 입력 가드 + 구조적 분리 + 출력 검증 |
+| 3.2.5 | 모델 추출 방어 | 내부 프롬프트·후보 점수 비노출, 속도 제한, API 키·JWT |
+| 3.2.6 | 반복 질의 방어 | SlowAPI(사용자/키 단위, Redis 저장소), 로그인 5회 잠금 |
+| 3.3.1 | 오픈소스 취약점 관리 | 버전 고정, pip-audit(0건), Cloud Build 에서 매 배포 실행 |
+| 3.4.2 | LLM 서비스 거부 | 입력 길이·이미지 크기 제한, 타임아웃, 오프라인 대체 |
+| 3.4.3 | LLM API 보안 | 키는 Secret Manager, 서버에서만 호출, 응답에 키 미포함 |
+| 3.4.4 | 인터페이스 공격 | CSP·XFO·nosniff, 입력 HTML 제거, 출력은 React 텍스트 렌더링(innerHTML 미사용) |
+| 3.4.5 | 안전한 코딩 지침 | Python 시큐어코딩 가이드 대응(§2), Bandit 0건 |
+| 3.4.6 | 출력 모니터링 | `guard_events` 감사 로그, 요청 ID, 평가 작업(`/jobs/evaluation`) 주기 실행 |
+| 3.4.8 | 벡터·임베딩 취약점 | 내용 해시 매니페스트, 인덱스 디렉터리만 쓰기 권한 |
+| 4.2.2 | 중간자 공격 | Cloud Run HTTPS, 운영 HSTS, 내부 Redis 는 VPC 내부 경로 |
+| 4.2.3 / 4.2.4 | API 인증·최소 권한 | API 키·JWT, Cloud Run 서비스 계정에 `cloudsql.client`·`secretAccessor`·버킷 `objectUser` 만 |
+| 5.1.1~5.1.3 | 입출력·트래픽 모니터링 | JSON 구조화 로그(PII 마스킹), 가드 이벤트, Cloud Logging |
+| 5.1.5 | 모의 해킹 | Promptfoo 레드팀(23케이스), 평가 보안 스위트 |
+| 6.1.2 | 데이터 안전 삭제 | 그림은 놀이 종료 시 세션에서 삭제·TTL 30분, 카드 결과 7일 수명 주기 |
+| 6.1.3 | 폐기 시 인터페이스 차단 | API 키 회전(Secret Manager 버전), 서비스 삭제 절차(운영 가이드) |
+
+## 2. 웹 보안 — Python 시큐어코딩 가이드 대응
+
+| 가이드 항목 | 대응 | 위치 |
+|---|---|---|
+| SQL 삽입 | 모든 쿼리 `%s` 파라미터 바인딩, 문자열 조합 SQL 없음, 실제 MySQL 로 인젝션 문자열 저장 테스트 | `db/store.py`, `test_mysql_integration.py` |
+| 경로 조작 | 다운로드는 작업 ID → DB 의 결과 경로 → `reports_dir` 하위인지 확인, 경로 파라미터 정규식, MCP 이미지 경로는 허용 폴더 안만 | `routers/jobs.py`, `mcp_server/server.py` |
+| XSS | 입력 nh3 정제, 응답은 JSON, 화면은 React 텍스트 바인딩, CSP `default-src 'self'` | `guards/input_validation.py`, `core/middleware.py` |
+| 위험한 형식 파일 업로드 | 확장자가 아니라 매직 바이트로 PNG/JPEG 판별, 재인코딩, 크기·해상도 제한, 디스크 미저장 | `guards/image_guard.py` |
+| XML 외부 개체(XXE) | defusedxml(DTD·엔티티·외부 참조 금지), 크기 상한 | `openapi_clients/xml_json.py` |
+| CSRF | 인증을 쿠키가 아닌 `Authorization`·`X-API-Key` 헤더로만 받으므로 브라우저 자동 전송이 없음. CORS 는 지정 출처만 | `core/security.py`, `main.py` |
+| SSRF | Open API·크롤러·MCP 모두 허용 호스트 목록, `https` 강제, 사용자 입력으로 URL 을 만들지 않음 | `openapi_clients/base.py`, `crawler/fetchers.py` |
+| 하드코드된 중요정보 | 비밀값은 환경 변수(`SecretStr`), 운영에서 누락 시 기동 실패, `.env` 는 이미지·저장소 제외 | `core/config.py`, `.dockerignore`, `.gitignore` |
+| 반복된 인증 시도 | 로그인 5/분 + 5회 실패 10분 잠금, 사용자 없을 때도 같은 시간 소요(더미 해시) | `routers/auth.py`, `db/store.py` |
+| 취약한 비밀번호 저장 | Argon2id(passlib) | `core/security.py` |
+| 오류 메시지 정보 노출 | 공통 오류 형식(설명·코드·요청 ID), 422 는 필드 이름만, 500 은 일반 문구, 운영 Swagger 비활성화 | `core/errors.py`, `main.py` |
+| 운영 정보 노출(연동 상태) | 「연동 상태」 점검은 인증 필수 + 운영에서는 서비스 키·`OPS_USERNAMES` 계정만, 분당 6회. 응답에 키·비밀번호·접속 URL 없음, 상류 오류 속 키는 `***` | `routers/integrations.py`, `services/integration_check.py` |
+| 신뢰할 수 없는 역직렬화 | pickle 미사용, Celery 는 JSON 직렬화만, YAML 은 `safe_load` | `tasks/celery_app.py`, `crawler/run_crawl.py` |
+| 소스 내 제어문자(Trojan Source) | Bandit B613 지적 후 이스케이프 표기로 교체 | `guards/input_validation.py` |
+
+## 3. HTTP 보안 헤더(Secure)
+
+`Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'` · `X-Frame-Options: DENY` · `X-Content-Type-Options: nosniff` · `Referrer-Policy: strict-origin-when-cross-origin` · `Permissions-Policy` · `Cross-Origin-Opener-Policy: same-origin` · `Cache-Control: no-store`(API) · 운영 `Strict-Transport-Security`.
+
+글꼴은 `@fontsource` 로 번들해 같은 출처에서 내려주므로 외부 글꼴 CDN 을 CSP 에 열 필요가 없습니다.
+
+## 4. 운영 점검 명령
+
+```bash
+cd backend
+bandit -q -r app crawler                       # 정적 분석
+pip-audit -r requirements.txt                  # 의존성 취약점
+python -m evaluation.run_eval --suite security # 가드 회귀
+AIDEUL_API_KEY=<키> npx promptfoo@0.126.0 eval -c redteam/promptfooconfig.yaml   # 실서버 레드팀
+curl -sI https://<url>/healthz | grep -i -E "content-security|strict-transport|x-frame"
+curl -s -o /dev/null -w '%{http_code}\n' https://<url>/docs   # 404 여야 함
+```
+
+## 5. 남은 위험
+
+| 위험 | 현재 | 다음 조치 |
+|---|---|---|
+| 규칙 기반 인젝션 탐지는 새 표현에 약함 | Kanana prompt-guard 연결 전 | Kanana 서버 연결, Promptfoo 레드팀 플러그인으로 공격 문장 자동 생성·주기 실행 |
+| 위기 탐지 규칙의 누락 | 1차 holdout 에서 1건 발견·수정 | Kanana S6 연결, 상담 전문가 검토 문장 100개로 재평가 |
+| 데모 계정 | 개발 편의용 | 운영 배포 스크립트는 `DEMO_PASSWORD` 를 비워 계정을 만들지 않음 |
+| 단일 서비스 API 키 공유 | 키 회전 수동 | 호출자별 키 발급·만료, Secret Manager 회전 일정 |

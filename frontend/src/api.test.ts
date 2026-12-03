@@ -61,6 +61,23 @@ describe("ApiClient", () => {
   });
 });
 
+describe("integration status", () => {
+  it("asks /auth/me for visible features and calls the status API with a live Open API probe", async () => {
+    const fetcher = vi.fn().mockImplementation(async () => jsonResponse({ overall: "ok" }));
+    const api = new ApiClient("", fetcher as unknown as typeof fetch);
+    api.setToken("abc");
+    await api.me();
+    await api.integrationStatus();
+    await api.integrationStatus(false);
+    expect(fetcher.mock.calls.map((c) => c[0])).toEqual([
+      "/api/v1/auth/me",
+      "/api/v1/integrations/status?probe_openapi=true",
+      "/api/v1/integrations/status?probe_openapi=false",
+    ]);
+    expect(new Headers(fetcher.mock.calls[1]![1].headers).get("Authorization")).toBe("Bearer abc");
+  });
+});
+
 describe("describeError", () => {
   it("turns status codes into plain guidance without leaking server internals", () => {
     expect(describeError(new ApiError(429, "x"))).toContain("잠시");

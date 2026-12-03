@@ -1,0 +1,155 @@
+# API 명세 v1
+
+- 기준 URL: 로컬 `http://127.0.0.1:8000`, 운영 `https://<cloud-run-url>`
+- 기계가 읽는 명세: [`docs/api/openapi.json`](api/openapi.json) (운영에서는 `/docs`·`/openapi.json` 을 끄므로 문서로 배포)
+- 모든 응답에는 `X-Request-ID` 헤더가 붙습니다. 문의할 때 이 값을 알려 주세요.
+
+## 1. 인증
+
+| 방식 | 헤더 | 용도 |
+|---|---|---|
+| 서비스 API 키 | `X-API-Key: <키>` | 서버 간 호출(MCP 서버, 챗봇 백엔드). 키는 Secret Manager 에서 주입 |
+| JWT | `Authorization: Bearer <access_token>` | 웹 화면 사용자. `POST /api/v1/auth/token` 으로 발급(기본 60분) |
+
+인증 정보가 없으면 `401`, API 키가 틀리면 `403` 입니다. 로그인은 분당 5회로 제한되고, 5회 연속 실패하면 10분 잠깁니다.
+
+## 2. 공통 오류 형식
+
+```json
+{ "detail": "사람이 읽는 설명", "code": "NOT_FOUND", "request_id": "cb30762c36384b6e" }
+```
+
+| 상태 | 의미 | 비고 |
+|---|---|---|
+| 400 | 허용되지 않은 Host | TrustedHostMiddleware |
+| 401 / 403 | 인증 없음 / 권한 없음 | |
+| 404 | 대상 없음(세션 만료 포함) | |
+| 413 | 본문 6MB 초과 / 그림 5MB 초과 | |
+| 415 · 422 | 형식 오류 | 422 응답은 입력값을 되돌려 주지 않고 필드 이름만 알려 줌 |
+| 429 | 속도 제한 | 추천 30/분, 그림 40/분, 로그인 5/분, 연동 점검 6/분, 기본 120/분 |
+| 502 · 503 | 외부 Open API 오류 / 설정 누락 | `UPSTREAM_AUTH`(인증키·활용신청 오류, 공공데이터포털 오류코드 20·30·31·32), `UPSTREAM_HTTP`(사유 포함, 키는 가림), `API_KEY_MISSING`·`OP_NOT_CONFIGURED`(503). 내부 스택 정보는 노출하지 않음 |
+
+## 3. 엔드포인트
+
+| 메서드 | 경로 | 설명 | 인증 |
+|---|---|---|---|
+| GET | `/healthz` | 상태·구성 요소 | 없음 |
+| POST | `/api/v1/auth/token` | 로그인(OAuth2 password form) → JWT | 없음 |
+| GET | `/api/v1/auth/me` | 현재 호출자 + `can_check_integrations`(「연동 상태」 탭 표시 여부) | 필요 |
+| POST | `/api/v1/quotes/recommend` | 상황 맞춤 문구 추천 | 필요 |
+| GET | `/api/v1/recommendations/{recommendation_id}` | 저장된 추천 다시 보기(재추천 없음) | 필요 |
+| POST | `/api/v1/recommendations/{recommendation_id}/report` | 추천을 리포트에 연결 | 필요 |
+| GET | `/api/v1/reports/{report_id}` | 리포트 미리보기 | 필요 |
+| GET | `/api/v1/quotes/{quote_id}` | 문구 단건 | 필요 |
+| GET | `/api/v1/quotes?keyword=&topic=&limit=` | 문구 검색(관리·MCP) | 필요 |
+| POST | `/api/v1/drawing/sessions` | 그림 업로드(multipart `image`) → 첫 추측 | 필요 |
+| POST | `/api/v1/drawing/sessions/{id}/feedback` | 맞았어·아니야·힌트 | 필요 |
+| POST | `/api/v1/drawing/sessions/{id}/reveal` | 정답 알려 주기 | 필요 |
+| POST | `/api/v1/drawing/sessions/{id}/end` | 그만하기 | 필요 |
+| DELETE | `/api/v1/drawing/sessions/{id}` | 세션 삭제 | 필요 |
+| POST | `/api/v1/jobs/card` | 카드 이미지 작업(202) | 필요 |
+| POST | `/api/v1/jobs/evaluation` | 평가 실행 작업(202) | 필요 |
+| GET | `/api/v1/jobs/{job_id}` | 작업 상태 | 필요 |
+| GET | `/api/v1/jobs/{job_id}/download` | 작업 결과 파일 | 필요 |
+| GET | `/api/v1/openapi/sources` | 연동 Open API 13종 목록 | 필요 |
+| GET | `/api/v1/openapi/{source}?…` | Open API 조회(XML→JSON) | 필요 |
+| GET | `/api/v1/integrations/status?probe_openapi=true` | 연동 상태 점검(FastAPI·MySQL·Redis·Celery·Open API 키) | 필요(운영은 서비스 키·`OPS_USERNAMES`) |
+
+ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f0-9]{16}$`, 그림 세션 `^drw_[a-f0-9]{16}$`, 대화 `^[A-Za-z0-9_-]{4,40}$`.
+
+## 4. 오늘의 문장
+
+### 4.1 요청 `POST /api/v1/quotes/recommend`
+
+| 필드 | 타입 | 필수 | 설명 |
+|---|---|---|---|
+| `summary` | string(2~1000) | ✔ | 고민·대화 요약. 개인정보는 서버가 마스킹 |
+| `recent_quote_ids` | string[] (≤30) | | 최근 보여 준 문구 ID. 추천에서 제외 |
+| `topic_tags` | `STUDY`·`CAREER`·`FRIEND`·`FAMILY`·`SELF`·`EMOTION` | | 알고 있는 주제(가중치) |
+| `conversation_id` | string | | 같은 대화·같은 요약이면 저장된 결과 재사용 |
+| `force_new` | bool | | `true` 면 재사용하지 않고 새로 추천 |
+
+정의되지 않은 필드가 오면 `422` 입니다(`extra=forbid`).
+
+### 4.2 응답
+
+| 필드 | 설명 |
+|---|---|
+| `status` | `ok` · `no_result`(맞는 문구 없음·범위 밖·위기) · `blocked`(인젝션 등) |
+| `recommendation_id` | 카드·리포트·재조회에 쓰는 ID |
+| `quote` | `quote_id`, `text`(원문 그대로), `author`, `work_title`, `source_type`, `source`, `source_url`, `translator`, `translation_type`(`none`/`self`/`published`), `original_text` |
+| `reason` | 선정 이유(120자 이하, 진단·감정 단정·가짜 인용 없음) |
+| `matched_topics` · `matched_messages` | 연결된 태그 라벨 |
+| `safety_notice` | 위기 신호일 때 안내 문구와 기관(`109`, `1388`, `117/112`, `112/119`) |
+| `engine` | 사용한 LLM·임베딩·검색 방식 |
+| `reused` | 저장된 결과를 다시 준 경우 `true` |
+| `latency_ms` | 서버 처리 시간 |
+
+## 5. 무슨 그림일까?
+
+- 업로드: `multipart/form-data`, 필드 `image`, PNG/JPG, 5MB·한 변 4096px 이하. 확장자가 아닌 파일 시그니처로 판별하고 재인코딩해 메타데이터(EXIF·위치)를 지웁니다.
+- 상태: `guessing` → (`correct` | `awaiting_reveal` → `revealed`) | `ended`
+- 피드백: `{"feedback": "correct" | "wrong" | "hint", "hint_text": "≤100자"}` — 힌트도 입력 가드를 거칩니다.
+- 공개: `{"answer_text": "≤100자"}`
+- 응답 필드: `session_id`, `status`, `round`, `max_rounds`(3), `message`, `guesses[]`(round·guess·clues·hint_used), `can_hint`, `engine`, `image_stored`(항상 `false`), `latency_ms`
+
+## 6. 비동기 작업
+
+`POST /api/v1/jobs/card {"recommendation_id": "rec_…"}` → `202 {"job_id","status":"queued","message":"카드 이미지를 만드는 중이에요. 잠시 후 내려받을 수 있어요.","status_url"}` → `GET /api/v1/jobs/{job_id}` 를 폴링 → `done` 이면 `download_url` 로 PNG 를 받습니다. 다운로드도 인증이 필요하고, 경로는 작업 ID 로만 찾습니다(경로 조작 불가).
+
+## 7. 공공 Open API 프록시
+
+`GET /api/v1/openapi/{source}` — 소스별 허용 파라미터만 받습니다(그 밖은 `422`). 서비스 키는 서버가 붙이고 응답에는 넣지 않습니다. XML 응답은 `defusedxml` 로 파싱해(DTD·외부 엔티티 금지) JSON 으로 바꿉니다.
+
+```json
+{ "source": "youth_center", "title": "청소년상담복지센터", "items": [ { "cnterNm": "…", "telno": "…" } ],
+  "total": 2, "raw_format": "xml", "license_note": "무료, 개발·운영 자동승인", "fetched_at": 1764572400.1, "cached": false }
+```
+
+| source | 데이터 | 비고 |
+|---|---|---|
+| `kosis_list` | KOSIS 통계목록 | KOSIS 키 |
+| `kcps_survey` | 한국아동패널 설문 응답 | 상세기능 경로 설정 필요 |
+| `kececp_stats` | 영유아교육·보육패널 주요 통계 | 상세기능 경로 설정 필요 |
+| `youth_mental` | 청소년 상담 정신건강 문제 현황 | |
+| `youth_goal` | 청소년 상담 학업·진로 문제 현황 | |
+| `youth_center` | 청소년상담복지센터 | 위기 안내 시 기관 연결 |
+| `youth1388` | 청소년1388 이용자 문제상태 현황 | odcloud |
+| `copyright_expired` | 공유(만료)저작물 텍스트 목록 | **XML 전용** → JSON 변환, 상세기능 경로 설정 필요 |
+| `careernet` | 커리어넷 진로정보(직업·학과·상담·자료·심리검사) | 커리어넷 키 |
+| `law_search` | 국가법령정보 법령 검색 | |
+| `easylaw_search` | 생활법령 검색 | |
+| `lifelaw_qna` | 생활법령 백문백답 | 상세기능 경로 설정 필요 |
+| `lifelaw_info` | 생활법령 정보조회 | 상세기능 경로 설정 필요 |
+
+상세기능 경로를 확인하지 못한 API(`kcps_survey`, `kececp_stats`, `copyright_expired`, `lifelaw_qna`, `lifelaw_info`)는 추측으로 호출하지 않고 `503 OP_NOT_CONFIGURED` 를 돌려줍니다. 활용신청 후 `OPENAPI_OPERATIONS` 환경 변수(JSON, 키는 `kcps_survey`·`kececp_stats`·`copyright_text_list`·`qna_list`·`lifelaw_info`)로 경로를 넣으세요.
+
+## 8. 연동 상태 점검
+
+`GET /api/v1/integrations/status` — React 「연동 상태」 탭이 부르는 API 입니다. 버튼 한 번에 아래를 점검합니다.
+
+| 항목 | 무엇을 보나 | 판정 예 |
+|---|---|---|
+| FastAPI | 응답 자체 + 추천할 수 있는 문장 수·엔진 | 문장 0개면 `error` |
+| MySQL | 시작할 때 고른 저장소 + 지금 `SELECT 1` | 메모리 저장소로 떨어졌으면 `error`, `USE_MYSQL=false` 면 `off` |
+| Redis | 그림 세션 저장소 + 지금 `PING` | Redis 가 FastAPI 보다 늦게 켜졌으면 `warn`(FastAPI 재시작 안내) |
+| Celery | 시작할 때 고른 실행기 + 지금 브로커 `PING`·워커 `ping` | 워커가 FastAPI 보다 늦게 켜졌으면 `warn`, 워커가 없으면 `error`(실행 명령 안내) |
+| Open API 키 4개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출 | 일부만 `UPSTREAM_AUTH` 면 `warn`("키는 맞고 활용신청 확인"), 키가 비었으면 `off` |
+
+- `status`: `ok`(정상) · `warn`(확인 필요) · `error`(문제 있음) · `off`(사용 안 함·설정 전). `overall` 은 `error` > `warn` > `ok` 순으로 정합니다(`off` 는 문제로 세지 않음).
+- 문제가 있는 항목은 `hint` 에 고치는 방법을 한국어 문장으로 줍니다.
+- `probe_openapi=false` 면 Open API 를 부르지 않고 키 설정 여부만 봅니다.
+- 응답에는 키·비밀번호·접속 URL 을 넣지 않습니다. 오류 메시지 안의 키는 `***` 로 가립니다.
+- 권한: 개발·테스트는 로그인한 모든 계정, 운영(`ENV=production`)은 서비스 API 키 또는 `OPS_USERNAMES` 에 적은 계정만(그 밖은 `403`).
+
+```json
+{ "overall": "warn", "checked_at": "2026-12-03T08:04:44Z", "duration_ms": 1293.1, "openapi_probed": true,
+  "counts": { "ok": 5, "warn": 1, "error": 0, "off": 2 },
+  "components": [ { "id": "celery", "name": "Celery 작업 워커", "status": "warn",
+                    "summary": "워커 1개는 켜져 있지만, FastAPI가 워커보다 먼저 켜져서 FastAPI 안에서 처리하고 있어요.",
+                    "hint": "FastAPI만 다시 시작하세요(워커 → FastAPI 순서).", "latency_ms": null, "facts": { "runner": "background", "workers": 1 } } ],
+  "openapi": [ { "env": "DATA_GO_KR_SERVICE_KEY", "name": "공공데이터포털 인증키", "configured": true, "status": "ok",
+                 "summary": "호출한 5개가 모두 응답해요. 5개는 경로 설정 전이에요.", "hint": "…OPENAPI_OPERATIONS…",
+                 "sources": [ { "source": "youth_center", "title": "청소년상담복지센터", "status": "ok",
+                                "summary": "응답 1건을 받았어요.", "code": null, "items": 1, "latency_ms": 412.0 } ] } ] }
+```

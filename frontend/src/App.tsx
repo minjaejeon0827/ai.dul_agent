@@ -1,21 +1,47 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ApiClient, describeError } from "./api";
 import { QuotePage } from "./pages/QuotePage";
 import { DrawingPage } from "./pages/DrawingPage";
+import { IntegrationsPage } from "./pages/IntegrationsPage";
 
-type Tab = "quote" | "drawing";
+type Tab = "quote" | "drawing" | "status";
 
 const TABS: { id: Tab; label: string; caption: string }[] = [
   { id: "quote", label: "오늘의 문장", caption: "고민에 맞는 한 문장" },
   { id: "drawing", label: "무슨 그림일까?", caption: "그리면 AI가 맞혀요" },
+  { id: "status", label: "연동 상태", caption: "서버 연결 점검" },
 ];
 
 export function App({ api: injected }: { api?: ApiClient }) {
   const api = useMemo(() => injected ?? new ApiClient(), [injected]);
   const [signedIn, setSignedIn] = useState(api.isAuthenticated);
   const [tab, setTab] = useState<Tab>("quote");
+  const [canCheck, setCanCheck] = useState(false);
+
+  // 「연동 상태」 탭은 서버가 허용한 계정에만 보입니다(운영에서는 OPS_USERNAMES 계정만).
+  useEffect(() => {
+    if (!signedIn) {
+      setCanCheck(false);
+      return;
+    }
+    let alive = true;
+    api
+      .me()
+      .then((me) => {
+        if (alive) setCanCheck(Boolean(me?.can_check_integrations));
+      })
+      .catch(() => {
+        if (alive) setCanCheck(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api, signedIn]);
 
   if (!signedIn) return <LoginView api={api} onSignedIn={() => setSignedIn(true)} />;
+
+  const tabs = TABS.filter((t) => t.id !== "status" || canCheck);
+  const current = tabs.some((t) => t.id === tab) ? tab : "quote";
 
   return (
     <div className="shell">
@@ -25,13 +51,13 @@ export function App({ api: injected }: { api?: ApiClient }) {
           아이들 에이전트
         </a>
         <nav className="tabs" role="tablist" aria-label="기능 선택">
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               role="tab"
               id={`tab-${t.id}`}
-              aria-selected={tab === t.id}
+              aria-selected={current === t.id}
               aria-controls={`panel-${t.id}`}
               className={`tab tab--${t.id}`}
               onClick={() => setTab(t.id)}
@@ -53,12 +79,17 @@ export function App({ api: injected }: { api?: ApiClient }) {
         </button>
       </header>
       <main id="main">
-        <section id="panel-quote" role="tabpanel" aria-labelledby="tab-quote" hidden={tab !== "quote"}>
+        <section id="panel-quote" role="tabpanel" aria-labelledby="tab-quote" hidden={current !== "quote"}>
           <QuotePage api={api} onUnauthorized={() => setSignedIn(false)} />
         </section>
-        <section id="panel-drawing" role="tabpanel" aria-labelledby="tab-drawing" hidden={tab !== "drawing"}>
+        <section id="panel-drawing" role="tabpanel" aria-labelledby="tab-drawing" hidden={current !== "drawing"}>
           <DrawingPage api={api} onUnauthorized={() => setSignedIn(false)} />
         </section>
+        {canCheck && (
+          <section id="panel-status" role="tabpanel" aria-labelledby="tab-status" hidden={current !== "status"}>
+            <IntegrationsPage api={api} onUnauthorized={() => setSignedIn(false)} />
+          </section>
+        )}
       </main>
       <footer className="colophon">
         문장은 저작권이 만료된 작품과 속담에서만 골라요. 그림은 서버에 저장하지 않아요.

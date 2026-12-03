@@ -99,3 +99,85 @@ def test_unconfigured_operation_is_a_clear_503():
 def test_all_thirteen_sources_are_registered():
     reg = _registry(lambda request: httpx.Response(200, text=XML_OK))
     assert len(reg.list_sources()) == 13
+
+
+# ── 인증키 연동 오류가 '0건 성공'으로 숨지 않는지 ─────────────────────────
+GATEWAY_30 = ("<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
+              "<returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg>"
+              "<returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>")
+
+
+def test_gateway_key_error_is_reported_not_hidden_as_empty_success():
+    reg = _registry(lambda request: httpx.Response(200, text=GATEWAY_30))
+    with pytest.raises(ServiceError) as exc:
+        asyncio.run(reg.fetch("youth_center", {"pageNo": "1"}))
+    assert exc.value.status_code == 502 and exc.value.code == "UPSTREAM_AUTH"
+    assert "SERVICE_KEY_IS_NOT_REGISTERED_ERROR(30)" in exc.value.message and "활용신청" in exc.value.message
+
+
+def test_gateway_error_inside_http_error_is_explained():
+    gw20 = GATEWAY_30.replace("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "SERVICE_ACCESS_DENIED_ERROR").replace(">30<", ">20<")
+    reg = _registry(lambda request: httpx.Response(403, text=gw20))
+    with pytest.raises(ServiceError) as exc:
+        asyncio.run(reg.fetch("youth_center", {"pageNo": "1"}))
+    assert "HTTP 403" in exc.value.message and "SERVICE_ACCESS_DENIED_ERROR(20)" in exc.value.message
+
+
+def test_nodata_result_code_is_zero_items_not_error():
+    xml = "<response><header><resultCode>03</resultCode><resultMsg>NODATA_ERROR</resultMsg></header><body><items/></body></response>"
+    result = asyncio.run(_registry(lambda request: httpx.Response(200, text=xml)).fetch("youth_center", {"pageNo": "1"}))
+    assert result.items == [] and result.total == 0
+
+
+def test_odcloud_401_reason_is_shown_without_leaking_key():
+    body = '{"code": -4, "msg": "등록되지 않은 인증키 입니다. SECRET-SERVICE-KEY"}'
+    reg = _registry(lambda request: httpx.Response(401, text=body, headers={"Content-Type": "application/json"}))
+    with pytest.raises(ServiceError) as exc:
+        asyncio.run(reg.fetch("youth1388", {"page": "1"}))
+    assert "HTTP 401" in exc.value.message and "등록되지 않은 인증키" in exc.value.message
+    assert "SECRET-SERVICE-KEY" not in exc.value.message
+
+
+def test_encoding_key_is_decoded_once_so_it_is_not_double_encoded():
+    import os
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["raw_query"] = request.url.query.decode()
+        return httpx.Response(200, text=XML_OK)
+
+    os.environ["OPENAPI_OPERATIONS"] = json.dumps({"youth_center": "getTeenDscsnSrcnList"})
+    decoded = "abc+def/ghi=="
+    encoded = "abc%2Bdef%2Fghi%3D%3D"   # 공공데이터포털의 'Encoding' 키 형태
+    for key in (decoded, encoded):
+        reg = OpenApiRegistry(make_settings(data_go_kr_service_key=key), transport=httpx.MockTransport(handler))
+        asyncio.run(reg.fetch("youth_center", {"pageNo": "1"}))
+        assert "serviceKey=abc%2Bdef%2Fghi%3D%3D" in seen["raw_query"], (key, seen["raw_query"])   # 정확히 한 번만 인코딩
+
+
+def test_kosis_error_message_includes_reason():
+    reg = OpenApiRegistry(make_settings(kosis_api_key="K" * 20),
+                          transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"err": "10", "errMsg": "인증KEY 오류"})))
+    with pytest.raises(ServiceError) as exc:
+        asyncio.run(reg.fetch("kosis_list", {"vwCd": "MT_ZTITLE"}))
+    assert "KOSIS 오류 10" in exc.value.message and "인증KEY" in exc.value.message
+
+
+@pytest.mark.parametrize(
+    ("exc", "phrase"),
+    [
+        (httpx.ProxyError("403 Forbidden"), "프록시"),
+        (httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"), "TLS 인증서"),
+        (httpx.ConnectError("All connection attempts failed"), "연결하지 못했어요"),
+    ],
+)
+def test_network_failures_say_why_without_leaking_the_url(exc, phrase):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise type(exc)(f"{exc} url={request.url}", request=request)
+
+    registry = OpenApiRegistry(make_settings(kosis_api_key="kosis-secret-key"), transport=httpx.MockTransport(handler))
+    with pytest.raises(ServiceError) as err:
+        asyncio.run(registry.fetch("kosis_list", {"vwCd": "MT_ZTITLE"}))
+    assert err.value.code == "UPSTREAM_FAILED" and phrase in err.value.message
+    assert "kosis-secret-key" not in err.value.message

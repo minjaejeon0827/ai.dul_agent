@@ -16,7 +16,13 @@ from fastapi.security import OAuth2PasswordRequestForm
 
 from app.core.config import get_settings
 from app.core.rate_limit import limiter
-from app.core.security import CurrentPrincipal, create_access_token, hash_password, verify_password
+from app.core.security import (
+    CurrentPrincipal,
+    can_check_integrations,
+    create_access_token,
+    hash_password,
+    verify_password,
+)
 from app.db.store import utcnow
 from app.routers.deps import get_container
 from app.schemas.common import TokenResponse
@@ -58,6 +64,7 @@ async def login(request: Request, form: Annotated[OAuth2PasswordRequestForm, Dep
 
 
 @router.get("/me", summary="현재 호출자 확인")
-async def me(principal: CurrentPrincipal) -> dict:
-    """토큰·API 키로 인증된 주체 정보."""
-    return {"subject": principal.subject, "kind": principal.kind, "scopes": list(principal.scopes)}
+async def me(principal: CurrentPrincipal, container: Annotated[Container, Depends(get_container)]) -> dict:
+    """토큰·API 키로 인증된 주체 정보와, 화면에서 보여 줄 수 있는 기능."""
+    return {"subject": principal.subject, "kind": principal.kind, "scopes": list(principal.scopes),
+            "can_check_integrations": can_check_integrations(principal, container.settings)}

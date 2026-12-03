@@ -64,7 +64,8 @@ class KosisClient(OpenApiClient):
         if "err" in data:
             from app.core.errors import ServiceError
 
-            raise ServiceError(502, "UPSTREAM_ERROR", f"KOSIS 오류 {data.get('err')}")
+            detail = re.sub(r"[<>\x00-\x1f]", "", str(data.get("errMsg", "")))[:80]
+            raise ServiceError(502, "UPSTREAM_ERROR", f"KOSIS 오류 {data.get('err')} {self._mask(detail)}".strip())
         items = data.get("data", [])
         return [i for i in items if isinstance(i, dict)], len(items)
 

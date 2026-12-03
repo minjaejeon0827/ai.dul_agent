@@ -28,7 +28,8 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.errors import ServiceError
-from app.openapi_clients.xml_json import XmlConversionError, extract_items, xml_to_json
+from app.openapi_clients.xml_json import (AUTH_ERROR_CODES, GATEWAY_ERROR_HINTS, XmlConversionError, extract_items,
+                                          gateway_error, xml_to_json)
 
 logger = logging.getLogger(__name__)
 
@@ -129,19 +130,50 @@ class OpenApiClient(ABC):
     def normalize(self, data: dict[str, Any]) -> tuple[list[dict], int | None]:
         """기본 정규화(data.go.kr 표준 응답)."""
         items, total, code = extract_items(data)
+        if code == "03":  # NODATA_ERROR: 조건에 맞는 자료가 없음 → 오류가 아니라 0건
+            return [], 0
         if code not in (None, "00", "0", "INFO-000"):
-            raise ServiceError(502, "UPSTREAM_ERROR", f"{self.title} 응답 오류 코드: {code}")
+            hint = GATEWAY_ERROR_HINTS.get(str(code).zfill(2), "")
+            raise ServiceError(502, "UPSTREAM_ERROR", f"{self.title} 응답 오류 코드 {code}. {hint}".strip())
         return items, total
 
-    async def fetch(self, params: dict[str, Any]) -> OpenApiResult:
+    def _mask(self, text: str) -> str:
+        """응답·오류 문구에 인증키가 섞여 나오지 않게 가립니다."""
+        if self.api_key and len(self.api_key) >= 6:
+            text = text.replace(self.api_key, "***")
+        return text
+
+    def _upstream_reason(self, response: httpx.Response) -> str:
+        """HTTP 오류 응답 본문에서 짧은 사유를 뽑습니다(키 가림, 120자 제한)."""
+        try:
+            body = response.content.lstrip()[:4000]
+            if body.startswith(b"<"):
+                gw = gateway_error(xml_to_json(body))
+                if gw:
+                    return f"{gw[1] or 'GATEWAY_ERROR'}({gw[0]}) {GATEWAY_ERROR_HINTS.get(gw[0], '')}".strip()
+                return ""
+            data = json.loads(body.decode("utf-8", "ignore") or "{}")
+            if isinstance(data, dict):
+                for key in ("msg", "message", "errMsg", "resultMsg", "error"):
+                    if data.get(key):
+                        return self._mask(re.sub(r"[<>\x00-\x1f]", "", str(data[key])))[:120]
+            return ""
+        except Exception:  # noqa: BLE001 — 사유 추출 실패는 무시(상태 코드만 안내)
+            return ""
+
+    async def fetch(self, params: dict[str, Any], use_cache: bool = True) -> OpenApiResult:
         """템플릿 메서드: 검증 → 요청 → 파싱 → XML→JSON → 정규화.
+
+        Args:
+            params: 화이트리스트 검증 전 파라미터.
+            use_cache: False 면 캐시를 건너뛰고 실제로 호출합니다(연동 점검용). 성공 결과는 캐시에 다시 넣습니다.
 
         Raises:
             ServiceError: 키 미설정(503), 파라미터 오류(422), 상류 오류(502), 시간 초과(504).
         """
         clean = self.validate_params(params)
         cache_key = hashlib.sha256(f"{self.source}|{json.dumps(clean, sort_keys=True)}".encode()).hexdigest()
-        cached = self.cache.get(cache_key)
+        cached = self.cache.get(cache_key) if use_cache else None
         if cached is not None:
             return OpenApiResult(**{**cached.to_dict(), "cached": True})
         if not self.api_key:
@@ -157,7 +189,9 @@ class OpenApiClient(ABC):
             if len(response.content) > MAX_RESPONSE_BYTES:
                 raise ServiceError(502, "UPSTREAM_TOO_LARGE", "응답이 너무 큽니다.")
             if response.status_code >= 400:
-                raise ServiceError(502, "UPSTREAM_HTTP", f"{self.title} HTTP {response.status_code}")
+                reason = self._upstream_reason(response)
+                raise ServiceError(502, "UPSTREAM_HTTP",
+                                   f"{self.title} HTTP {response.status_code}" + (f" — {reason}" if reason else ""))
             body = response.content.lstrip()
             if body.startswith(b"<"):
                 data, fmt = xml_to_json(body), "xml"  # XML TO JSON 필수 변환
@@ -165,6 +199,11 @@ class OpenApiClient(ABC):
                 data, fmt = response.json(), "json"
             if isinstance(data, list):
                 data = {"data": data}
+            gw = gateway_error(data)  # 인증키·활용신청 오류는 HTTP 200 + 별도 XML 형식으로 오는 경우가 많음
+            if gw:
+                code = "UPSTREAM_AUTH" if gw[0] in AUTH_ERROR_CODES else "UPSTREAM_ERROR"
+                raise ServiceError(502, code, f"{self.title}: {gw[1] or 'GATEWAY_ERROR'}({gw[0]}) "
+                                              f"{GATEWAY_ERROR_HINTS.get(gw[0], '')}".strip())
             items, total = self.normalize(data)
             result = OpenApiResult(self.source, self.title, items, total, fmt, self.license_note)
             self.cache.set(cache_key, result)
@@ -176,6 +215,15 @@ class OpenApiClient(ABC):
             raise ServiceError(502, "UPSTREAM_XML", str(exc)) from exc
         except httpx.TimeoutException as exc:
             raise ServiceError(504, "UPSTREAM_TIMEOUT", f"{self.title} 응답 시간 초과") from exc
+        except httpx.ProxyError as exc:
+            logger.warning("Open API 프록시 차단 source=%s", self.source)
+            raise ServiceError(502, "UPSTREAM_FAILED", f"{self.title} 호출 실패 — 프록시가 연결을 막았어요.") from exc
+        except httpx.ConnectError as exc:
+            # 예외 문자열에는 주소(키 포함)가 들어갈 수 있어 메시지에 넣지 않고 원인 종류만 알려 줍니다.
+            tls = "CERTIFICATE_VERIFY_FAILED" in str(exc)
+            logger.warning("Open API 연결 실패 source=%s tls=%s", self.source, tls)
+            reason = "TLS 인증서를 확인하지 못했어요." if tls else "기관 서버에 연결하지 못했어요."
+            raise ServiceError(502, "UPSTREAM_FAILED", f"{self.title} 호출 실패 — {reason}") from exc
         except Exception as exc:
             logger.exception("Open API 호출 실패 source=%s", self.source)
             raise ServiceError(502, "UPSTREAM_FAILED", f"{self.title} 호출 실패") from exc

@@ -5,16 +5,35 @@ from __future__ import annotations
 import json
 import logging
 import os
+from urllib.parse import unquote
 
 import httpx
 
 from app.core.config import Settings
 from app.core.errors import ServiceError
 from app.openapi_clients.base import OpenApiClient, OpenApiResult, TTLCache
-from app.openapi_clients.clients import (ALL_CLIENTS, CareerNetClient, EasyLawSearchClient, KosisClient,
-                                         DEFAULT_OPERATIONS)
+from app.openapi_clients.clients import (
+    ALL_CLIENTS,
+    DEFAULT_OPERATIONS,
+    CareerNetClient,
+    EasyLawSearchClient,
+    KosisClient,
+)
 
 logger = logging.getLogger(__name__)
+
+DATA_GO_KR_ENV = "DATA_GO_KR_SERVICE_KEY"
+# 전용 키를 쓰는 소스. 나머지는 모두 공공데이터포털(data.go.kr) 키 하나를 함께 씁니다.
+_DEDICATED_KEY_ENV: dict[type[OpenApiClient], str] = {
+    KosisClient: "KOSIS_API_KEY",
+    CareerNetClient: "CAREERNET_API_KEY",
+    EasyLawSearchClient: "EASYLAW_API_KEY",
+}
+
+
+def key_env_for(cls: type[OpenApiClient]) -> str:
+    """클라이언트 클래스가 쓰는 인증키 환경변수 이름."""
+    return _DEDICATED_KEY_ENV.get(cls, DATA_GO_KR_ENV)
 
 
 class OpenApiRegistry:
@@ -28,25 +47,33 @@ class OpenApiRegistry:
         except json.JSONDecodeError:
             logger.error("OPENAPI_OPERATIONS JSON 형식 오류 — 기본값 사용")
         self.clients: dict[str, OpenApiClient] = {}
+        self.key_env: dict[str, str] = {}
         for cls in ALL_CLIENTS:
-            if cls is KosisClient:
-                key = settings.kosis_api_key.get_secret_value()
-            elif cls is CareerNetClient:
-                key = settings.careernet_api_key.get_secret_value()
-            elif cls is EasyLawSearchClient:
-                key = settings.easylaw_api_key.get_secret_value() or "public"
-            else:
-                key = settings.data_go_kr_service_key.get_secret_value()
+            env = key_env_for(cls)
+            key = getattr(settings, env.lower()).get_secret_value()
+            if cls is EasyLawSearchClient:
+                key = key or "public"  # 생활법령 검색은 키 없이도 공개 호출 가능
+            elif env == DATA_GO_KR_ENV and "%" in key:
+                # 'Encoding' 키(%2B·%3D 포함)를 넣어도 동작하도록 한 번 풀어 둡니다.
+                # httpx 가 쿼리를 다시 인코딩하므로 원본(Decoding) 키로 보내야 이중 인코딩이 안 됩니다.
+                key = unquote(key)
             self.clients[cls.source] = cls(key, settings.openapi_timeout_s, cache, operations, transport)
+            self.key_env[cls.source] = env
 
     def list_sources(self) -> list[dict]:
         """사용 가능한 소스 목록."""
         return [{"source": c.source, "title": c.title, "params": sorted(c.allowed_params), "license": c.license_note,
-                 "configured": bool(c.api_key)} for c in self.clients.values()]
+                 "configured": bool(c.api_key), "key_env": self.key_env[c.source]} for c in self.clients.values()]
 
-    async def fetch(self, source: str, params: dict) -> OpenApiResult:
-        """소스별 호출."""
+    async def fetch(self, source: str, params: dict, use_cache: bool = True) -> OpenApiResult:
+        """소스별 호출.
+
+        Args:
+            source: 소스 이름.
+            params: 쿼리 파라미터(소스별 화이트리스트로 검증).
+            use_cache: False 면 캐시를 건너뜁니다(연동 점검용).
+        """
         client = self.clients.get(source)
         if client is None:
             raise ServiceError(404, "UNKNOWN_SOURCE", "알 수 없는 Open API 소스입니다.")
-        return await client.fetch(params)
+        return await client.fetch(params, use_cache=use_cache)

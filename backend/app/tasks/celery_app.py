@@ -1,7 +1,19 @@
 """Celery 애플리케이션(Redis 브로커).
 
 실행:
-    celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --concurrency=2
+    (리눅스/macOS 전용) celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --concurrency=2
+    (Windows 전용) celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=threads --concurrency=2
+
+실행 순서:
+    1. Docker Desktop 프로그램 실행
+    2. Ubuntu 리눅스 터미널 화면에서 아래처럼 Docker로 Redis 실행 명령어 입력 및 엔터
+        (처음 실행하는 경우) docker run -d --name aidul-redis -p 6379:6379 redis:7
+        (두번째 부터 실행하는 경우) docker start aidul-redis        # 처음이면 위의 docker run 명령
+    3. VSCode 터미널 화면 이동 -> cd "D:\\minjae\\aidul-agent\\backend" 폴더 경로 이동
+    4. 아래처럼 (Windows 전용) Celery 애플리케이션 실행 명령어 입력 및 엔터
+        celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=threads --concurrency=2
+    5. Redis 사용 안할 경우 Ubuntu 리눅스 터미널 화면에서 아래처럼 Docker로 Redis 정지 명령어 입력 및 엔터
+        docker stop aidul-redis
 
 워커는 API 와 같은 MySQL 을 공유하므로 작업 상태(jobs 테이블)가 그대로 조회됩니다.
 """

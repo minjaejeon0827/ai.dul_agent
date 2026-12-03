@@ -33,6 +33,10 @@ class SessionStore(ABC):
     @abstractmethod
     async def delete(self, session_id: str) -> None: ...
 
+    async def ping(self) -> bool:
+        """저장소가 지금 응답하는지(메모리 저장소는 항상 True)."""
+        return True
+
 
 class MemorySessionStore(SessionStore):
     """메모리 TTL 저장소."""
@@ -107,6 +111,14 @@ class RedisSessionStore(SessionStore):
             await self._redis.delete(f"drawing:{session_id}:state", f"drawing:{session_id}:img")
         except Exception:
             logger.exception("Redis 세션 삭제 실패")
+
+    async def ping(self) -> bool:
+        """Redis PING(연동 상태 점검용). 실패는 False 로 돌려줍니다."""
+        try:
+            return bool(await self._redis.ping())
+        except Exception:
+            logger.warning("Redis PING 실패")
+            return False
 
 
 async def create_session_store(redis_url: str | None, env: str) -> SessionStore:

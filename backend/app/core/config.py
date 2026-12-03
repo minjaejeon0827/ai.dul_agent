@@ -47,7 +47,7 @@ class Settings(BaseSettings):
 
     # ── 실행 환경 ────────────────────────────────────────────────
     env: Literal["development", "test", "production"] = "development"
-    app_name: str = "아이들 에이전트 (Aidul Agent)"
+    app_name: str = "아이들 에이전트 (Aideul Agent)"
     app_version: str = "1.0.0"
     log_level: str = "INFO"
     log_json: bool = True
@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     rate_limit_recommend: str = "30/minute"
     rate_limit_drawing: str = "40/minute"
     rate_limit_login: str = "5/minute"
+    rate_limit_integrations: str = "6/minute"  # 「연동 상태」 점검은 Open API 를 실제로 부르므로 낮게
+    # 운영(production)에서 「연동 상태」 탭을 볼 수 있는 계정(콤마 구분). 개발·테스트에서는 로그인한 모든 계정이 볼 수 있음
+    ops_usernames: str = ""
     login_max_failures: int = 5
     login_lock_minutes: int = 10
 
@@ -88,9 +91,9 @@ class Settings(BaseSettings):
     # ── 데이터 저장소 ────────────────────────────────────────────
     mysql_host: str = "127.0.0.1"
     mysql_port: int = 3306
-    mysql_user: str = "aidul"
+    mysql_user: str = "aideul"
     mysql_password: SecretStr = SecretStr("")
-    mysql_database: str = "aidul"
+    mysql_database: str = "aideul"
     mysql_unix_socket: str | None = None  # GCP Cloud SQL: /cloudsql/PROJECT:REGION:INSTANCE
     mysql_pool_size: int = 10
     use_mysql: bool = True
@@ -168,6 +171,11 @@ class Settings(BaseSettings):
         """서비스 간 호출용 API 키 집합."""
         raw = self.api_keys.get_secret_value()
         return {k.strip() for k in raw.split(",") if k.strip()}
+
+    @property
+    def ops_usernames_set(self) -> set[str]:
+        """운영 환경에서 「연동 상태」를 볼 수 있는 계정 집합."""
+        return {u.strip() for u in self.ops_usernames.split(",") if u.strip()}
 
     @property
     def effective_llm_provider(self) -> Literal["openai", "offline"]:

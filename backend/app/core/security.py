@@ -104,7 +104,7 @@ def create_access_token(subject: str, settings: Settings, scopes: tuple[str, ...
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
         "jti": uuid.uuid4().hex,
-        "iss": "aidul-agent",
+        "iss": "aideul-agent",
     }
     return jwt.encode(payload, secret, algorithm=settings.jwt_algorithm)
 
@@ -128,7 +128,7 @@ def decode_access_token(token: str, settings: Settings) -> dict:
             settings.jwt_secret.get_secret_value(),
             algorithms=[settings.jwt_algorithm],
             options={"require": ["exp", "sub", "iat"]},
-            issuer="aidul-agent",
+            issuer="aideul-agent",
         )
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "토큰이 만료되었습니다.", {"WWW-Authenticate": "Bearer"}) from exc
@@ -188,3 +188,24 @@ async def require_principal(
 
 
 CurrentPrincipal = Annotated[Principal, Depends(require_principal)]
+
+
+def can_check_integrations(principal: Principal, settings: Settings) -> bool:
+    """「연동 상태」 점검 권한.
+
+    - 서비스 API 키(운영 도구·MCP)는 항상 허용합니다.
+    - 개발·테스트 환경에서는 로그인한 모든 계정에 허용합니다(로컬 점검 편의).
+    - 운영 환경에서는 ``OPS_USERNAMES`` 에 적힌 계정만 허용합니다(인프라 정보 최소 노출).
+
+    Args:
+        principal: 인증된 호출자.
+        settings: 앱 설정.
+
+    Returns:
+        허용 여부.
+    """
+    if principal.kind == "service":
+        return True
+    if not settings.is_production:
+        return True
+    return principal.subject in settings.ops_usernames_set

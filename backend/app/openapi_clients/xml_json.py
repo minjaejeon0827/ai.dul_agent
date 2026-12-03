@@ -106,3 +106,48 @@ def extract_items(data: dict[str, Any]) -> tuple[list[dict], int | None, str | N
     if not isinstance(items, list):
         items = []
     return [i for i in items if isinstance(i, dict)], total, result_code
+
+
+# 공공데이터포털 게이트웨이 오류코드(공공데이터포털 '오픈API 에러코드 안내' 기준) → 해결 안내
+GATEWAY_ERROR_HINTS: dict[str, str] = {
+    "01": "게이트웨이 내부 오류입니다. 잠시 후 다시 호출하세요.",
+    "04": "허용되지 않은 요청이거나 기관 응답 처리에 실패했습니다. 호출 URL(상세기능 경로)을 확인하세요.",
+    "05": "기관 API 연결 실패 또는 응답 시간 초과입니다. 잠시 후 다시 호출하세요.",
+    "10": "요청 파라미터 값·형식이 올바르지 않습니다. 활용명세의 파라미터를 확인하세요.",
+    "11": "필수 요청 파라미터가 빠졌습니다. 활용명세의 필수 항목을 확인하세요.",
+    "12": "요청한 오픈API 서비스가 없거나 폐기되었습니다. 호출 URL(상세기능 경로) 오타를 확인하세요.",
+    "20": "이 API 의 이용 권한이 없습니다. 공공데이터포털에서 '이 API'를 활용신청했는지·승인됐는지 확인하세요.",
+    "22": "일일 호출 허용량을 초과했습니다. 내일 다시 호출하거나 트래픽 증설을 신청하세요.",
+    "23": "초당 호출 허용량을 초과했습니다. 잠시 후 다시 호출하세요.",
+    "29": "차단된 IP 에서 호출했습니다. 활용지원센터에 문의하세요.",
+    "30": "등록되지 않은 인증키입니다. 키 값(Decoding 키 권장)과 이 API 활용신청 완료 여부를 확인하세요. "
+          "신청 직후에는 반영까지 시간이 걸릴 수 있습니다.",
+    "31": "인증키 사용 기한이 만료되었습니다. 공공데이터포털에서 이용 기간을 연장하세요.",
+    "32": "등록되지 않은 IP 입니다. 활용신청에 등록한 IP 를 확인하세요.",
+    "99": "알 수 없는 오류입니다.",
+}
+AUTH_ERROR_CODES = {"20", "30", "31", "32"}
+
+
+def gateway_error(data: Any) -> tuple[str, str] | None:
+    """공공데이터포털 게이트웨이가 보낸 오류(OpenAPI_ServiceResponse/cmmMsgHeader)를 찾습니다.
+
+    이 형식은 표준 응답(response/header/body)과 달라서 그냥 두면 '결과 0건 성공'처럼 보입니다.
+    인증키가 틀리거나 활용신청이 안 된 경우가 대부분 이 형식으로 옵니다.
+
+    Returns:
+        (오류코드, 오류이름) 또는 None.
+    """
+    try:
+        if not isinstance(data, dict):
+            return None
+        node = data.get("OpenAPI_ServiceResponse", data)
+        header = node.get("cmmMsgHeader") if isinstance(node, dict) else None
+        if not isinstance(header, dict):
+            return None
+        code = str(header.get("returnReasonCode") or "99").strip().zfill(2)
+        name = str(header.get("returnAuthMsg") or header.get("errMsg") or "").strip()
+        return code, name
+    except Exception:  # noqa: BLE001 — 판별 실패는 '오류 아님'으로 보고 일반 처리 경로로
+        logger.debug("게이트웨이 오류 판별 실패", exc_info=True)
+        return None

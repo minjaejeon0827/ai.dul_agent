@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "./App";
-import { ApiClient } from "./api";
+import { ApiClient, ApiError } from "./api";
 import { validateDrawing } from "./pages/DrawingPage";
 
 function signedInApi(overrides: Partial<ApiClient> = {}): ApiClient {
@@ -57,5 +57,73 @@ describe("validateDrawing", () => {
     expect(validateDrawing({ type: "image/gif", size: 1000 })).toContain("PNG");
     expect(validateDrawing({ type: "image/jpeg", size: 6 * 1024 * 1024 })).toContain("5MB");
     expect(validateDrawing({ type: "image/png", size: 0 })).toContain("빈 파일");
+  });
+});
+
+const REPORT = {
+  overall: "warn",
+  checked_at: "2026-12-03T07:58:54Z",
+  duration_ms: 3210,
+  openapi_probed: true,
+  counts: { ok: 4, warn: 2, error: 0, off: 2 },
+  components: [
+    { id: "fastapi", name: "FastAPI 웹서버", status: "ok", summary: "응답하고 있어요.", hint: null, latency_ms: null, facts: {} },
+    { id: "database", name: "MySQL 데이터베이스", status: "ok", summary: "MySQL 'aideul' 데이터베이스가 응답해요.", hint: null, latency_ms: 3.2, facts: {} },
+    { id: "redis", name: "Redis 세션 저장소", status: "ok", summary: "Redis가 응답해요.", hint: null, latency_ms: 1.1, facts: {} },
+    {
+      id: "celery", name: "Celery 작업 워커", status: "warn",
+      summary: "워커 1개는 켜져 있지만, FastAPI가 워커보다 먼저 켜져서 FastAPI 안에서 처리하고 있어요.",
+      hint: "backend 폴더에서 워커를 켠 뒤 FastAPI를 다시 시작하세요: celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=solo",
+      latency_ms: null, facts: { workers: 1 },
+    },
+  ],
+  openapi: [
+    {
+      env: "DATA_GO_KR_SERVICE_KEY", name: "공공데이터포털 인증키", configured: true, status: "warn",
+      summary: "4개는 응답하고 1개는 실패했어요.", hint: "키는 맞아요. 실패한 API는 활용신청이 승인됐는지 확인하세요.",
+      sources: [
+        { source: "youth_center", title: "청소년상담복지센터", status: "ok", summary: "응답 1건을 받았어요.", code: null, items: 1, latency_ms: 412 },
+        { source: "youth_mental", title: "청소년 상담 정신건강 문제 현황", status: "error", summary: "SERVICE_KEY_IS_NOT_REGISTERED_ERROR(30)", code: "UPSTREAM_AUTH", items: null, latency_ms: 230 },
+      ],
+    },
+    { env: "KOSIS_API_KEY", name: "KOSIS 국가통계포털 인증키", configured: false, status: "off", summary: "키가 비어 있어요.", hint: "backend/.env 에 KOSIS_API_KEY 값을 넣고 FastAPI를 다시 시작하세요.", sources: [] },
+    { env: "CAREERNET_API_KEY", name: "커리어넷 인증키", configured: true, status: "ok", summary: "1개 모두 응답해요.", hint: null, sources: [] },
+    { env: "EASYLAW_API_KEY", name: "생활법령 인증키", configured: false, status: "ok", summary: "키 없이 공개 주소로 호출해요. 1개 모두 응답해요.", hint: null, sources: [] },
+  ],
+};
+
+describe("연동 상태 탭", () => {
+  it("is hidden when the server says this account cannot check integrations", async () => {
+    const me = vi.fn().mockResolvedValue({ subject: "demo", kind: "user", scopes: ["web"], can_check_integrations: false });
+    render(<App api={signedInApi({ me })} />);
+    await waitFor(() => expect(me).toHaveBeenCalled());
+    expect(screen.queryByRole("tab", { name: /연동 상태/ })).toBeNull();
+  });
+
+  it("runs every check with one button and shows marks, the stamp and how to fix", async () => {
+    const me = vi.fn().mockResolvedValue({ subject: "demo", kind: "user", scopes: ["web"], can_check_integrations: true });
+    const integrationStatus = vi.fn().mockResolvedValue(REPORT);
+    render(<App api={signedInApi({ me, integrationStatus })} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /연동 상태/ }));
+    expect(screen.getAllByText("아직 점검하지 않았어요.")).toHaveLength(8);
+
+    fireEvent.click(screen.getByRole("button", { name: "연동 점검하기" }));
+    await waitFor(() => expect(screen.getByText("확인 필요", { selector: ".stamp__word" })).toBeTruthy());
+    expect(integrationStatus).toHaveBeenCalledWith(true);
+    expect(screen.getByText("2곳")).toBeTruthy();
+    expect(screen.getByText("celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=solo")).toBeTruthy();
+    expect(screen.getByText("SERVICE_KEY_IS_NOT_REGISTERED_ERROR(30)")).toBeTruthy();
+    expect(screen.getByText("키 없음(공개 호출)", { exact: false })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "다시 점검하기" })).toBeTruthy();
+    expect(screen.queryByText("아직 점검하지 않았어요.")).toBeNull();
+  });
+
+  it("explains a 403 without crashing", async () => {
+    const me = vi.fn().mockResolvedValue({ subject: "demo", kind: "user", scopes: ["web"], can_check_integrations: true });
+    const integrationStatus = vi.fn().mockRejectedValue(new ApiError(403, "연동 상태는 운영 계정만 볼 수 있어요."));
+    render(<App api={signedInApi({ me, integrationStatus })} />);
+    fireEvent.click(await screen.findByRole("tab", { name: /연동 상태/ }));
+    fireEvent.click(screen.getByRole("button", { name: "연동 점검하기" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("권한"));
   });
 });

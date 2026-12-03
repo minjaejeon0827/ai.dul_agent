@@ -85,6 +85,47 @@ export type DrawingSession = {
 
 export type Feedback = "correct" | "wrong" | "hint";
 
+export type Me = { subject: string; kind: "user" | "service"; scopes: string[]; can_check_integrations: boolean };
+
+// 「연동 상태」 점검 결과. ok=정상, warn=확인 필요, error=문제 있음, off=사용 안 함(설정 전)
+export type CheckStatus = "ok" | "warn" | "error" | "off";
+export type ComponentCheck = {
+  id: "fastapi" | "database" | "redis" | "celery";
+  name: string;
+  status: CheckStatus;
+  summary: string;
+  hint: string | null;
+  latency_ms: number | null;
+  facts: Record<string, unknown>;
+};
+export type SourceCheck = {
+  source: string;
+  title: string;
+  status: CheckStatus;
+  summary: string;
+  code: string | null;
+  items: number | null;
+  latency_ms: number | null;
+};
+export type KeyCheck = {
+  env: string;
+  name: string;
+  configured: boolean;
+  status: CheckStatus;
+  summary: string;
+  hint: string | null;
+  sources: SourceCheck[];
+};
+export type IntegrationReport = {
+  overall: "ok" | "warn" | "error";
+  checked_at: string;
+  duration_ms: number;
+  openapi_probed: boolean;
+  counts: Record<CheckStatus, number>;
+  components: ComponentCheck[];
+  openapi: KeyCheck[];
+};
+
 /** 화면에 보여 줄 오류 문장(내부 정보 없이). */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -153,6 +194,16 @@ export class ApiClient {
 
   logout(): void {
     this.token = null;
+  }
+
+  /** 로그인한 계정 정보와 화면에서 쓸 수 있는 기능(「연동 상태」 탭 표시 여부). */
+  me(): Promise<Me> {
+    return this.json("/api/v1/auth/me");
+  }
+
+  /** FastAPI·MySQL·Redis·Celery·Open API 키 점검. probeOpenApi=true 면 Open API 를 실제로 1건씩 호출합니다. */
+  integrationStatus(probeOpenApi = true): Promise<IntegrationReport> {
+    return this.json(`/api/v1/integrations/status?probe_openapi=${probeOpenApi ? "true" : "false"}`);
   }
 
   recommend(payload: RecommendPayload): Promise<RecommendResponse> {

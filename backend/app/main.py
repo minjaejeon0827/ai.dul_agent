@@ -2,7 +2,7 @@
 
 실행:
     uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
-    
+
 권장 로컬 실행 명령:
     uvicorn app.main:app --host 127.0.0.1 --port 8000
 
@@ -28,7 +28,7 @@ from app.core.errors import register_exception_handlers
 from app.core.logging_config import setup_logging
 from app.core.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, SecurityHeadersMiddleware
 from app.core.rate_limit import limiter
-from app.routers import auth, drawing, health, jobs, openapi_proxy, quotes
+from app.routers import auth, drawing, health, integrations, jobs, openapi_proxy, quotes
 from app.services.container import build_container
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)
-    for module in (health, auth, quotes, drawing, jobs, openapi_proxy):
+    for module in (health, auth, quotes, drawing, jobs, openapi_proxy, integrations):
         app.include_router(module.router)
 
     _mount_frontend(app, settings)
