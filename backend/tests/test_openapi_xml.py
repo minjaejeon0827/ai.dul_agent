@@ -42,10 +42,13 @@ def test_malformed_xml_is_rejected():
         xml_to_json("<a><b></a>")
 
 
-def _registry(handler) -> OpenApiRegistry:
-    import os
+@pytest.fixture(autouse=True)
+def _no_operation_override(monkeypatch):
+    """다른 테스트가 남긴 OPENAPI_OPERATIONS 가 섞이지 않게(기본값 = 활용명세 경로)."""
+    monkeypatch.delenv("OPENAPI_OPERATIONS", raising=False)
 
-    os.environ["OPENAPI_OPERATIONS"] = json.dumps({"youth_center": "getTeenDscsnSrcnList"})
+
+def _registry(handler) -> OpenApiRegistry:
     settings = make_settings(data_go_kr_service_key="SECRET-SERVICE-KEY")
     return OpenApiRegistry(settings, transport=httpx.MockTransport(handler))
 
@@ -89,11 +92,12 @@ def test_upstream_errors_become_502_not_500():
     assert "stack trace" not in exc.value.message
 
 
-def test_unconfigured_operation_is_a_clear_503():
+def test_operation_removed_by_override_is_a_clear_503(monkeypatch):
+    monkeypatch.setenv("OPENAPI_OPERATIONS", json.dumps({"kcps_survey": None}))
     reg = _registry(lambda request: httpx.Response(200, text=XML_OK))
     with pytest.raises(ServiceError) as exc:
         asyncio.run(reg.fetch("kcps_survey", {"pageNo": "1"}))
-    assert exc.value.status_code == 503
+    assert exc.value.status_code == 503 and exc.value.code == "OP_NOT_CONFIGURED"
 
 
 def test_all_thirteen_sources_are_registered():
@@ -139,15 +143,12 @@ def test_odcloud_401_reason_is_shown_without_leaking_key():
 
 
 def test_encoding_key_is_decoded_once_so_it_is_not_double_encoded():
-    import os
-
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["raw_query"] = request.url.query.decode()
         return httpx.Response(200, text=XML_OK)
 
-    os.environ["OPENAPI_OPERATIONS"] = json.dumps({"youth_center": "getTeenDscsnSrcnList"})
     decoded = "abc+def/ghi=="
     encoded = "abc%2Bdef%2Fghi%3D%3D"   # 공공데이터포털의 'Encoding' 키 형태
     for key in (decoded, encoded):
@@ -161,7 +162,8 @@ def test_kosis_error_message_includes_reason():
                           transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"err": "10", "errMsg": "인증KEY 오류"})))
     with pytest.raises(ServiceError) as exc:
         asyncio.run(reg.fetch("kosis_list", {"vwCd": "MT_ZTITLE"}))
-    assert "KOSIS 오류 10" in exc.value.message and "인증KEY" in exc.value.message
+    assert exc.value.code == "UPSTREAM_AUTH"  # 개발가이드 1.4.2: 10 = 인증키 누락
+    assert "인증KEY 오류(10)" in exc.value.message
 
 
 @pytest.mark.parametrize(

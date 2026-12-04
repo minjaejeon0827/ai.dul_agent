@@ -14,16 +14,25 @@ from pydantic import BaseModel, Field
 CheckStatus = Literal["ok", "warn", "error", "off"]
 
 
+class SubCheck(BaseModel):
+    """구성 요소 안의 세부 점검 한 줄(예: Celery 의 브로커·워커, MCP 의 stdio·HTTP)."""
+
+    label: str
+    status: CheckStatus
+    summary: str
+
+
 class ComponentCheck(BaseModel):
     """서버 구성 요소 하나의 점검 결과."""
 
-    id: Literal["fastapi", "database", "redis", "celery"]
+    id: Literal["fastapi", "database", "redis", "celery", "mcp", "crawler"]
     name: str
     status: CheckStatus
     summary: str = Field(description="한 줄 결과(사람이 읽는 문장)")
     hint: str | None = Field(default=None, description="고치는 방법(문제가 있을 때만)")
     latency_ms: float | None = None
     facts: dict[str, Any] = Field(default_factory=dict, description="비밀값이 아닌 참고 정보")
+    checks: list[SubCheck] = Field(default_factory=list, description="세부 점검")
 
 
 class SourceCheck(BaseModel):

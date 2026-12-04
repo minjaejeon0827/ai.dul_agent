@@ -1,0 +1,54 @@
+{
+ "run_crawl": {
+  "started_at": "2026-12-04T09:09:51+00:00",
+  "ok": true,
+  "mode": "live",
+  "out": "data/candidates",
+  "candidates": 13,
+  "by_status": {
+   "collected": 10,
+   "excluded": 3
+  },
+  "error": null,
+  "mysql": {
+   "requested": true,
+   "saved": 0,
+   "error": null
+  },
+  "sources": {
+   "attempted": 7,
+   "ok": 3,
+   "blocked": 0,
+   "failed": 4
+  },
+  "fetchers": {
+   "static": {
+    "pages": 2,
+    "failed": 4,
+    "error": "HTTPStatusError: Server error '503 Service Unavailable' for url 'https:…/pg3330-images.html'"
+   },
+   "selenium": {
+    "pages": 1,
+    "failed": 0,
+    "error": null
+   }
+  },
+  "finished_at": "2026-12-04T09:10:29+00:00",
+  "recorded_at": "2026-12-04T09:10:29+00:00"
+ },
+ "verify_sources": {
+  "started_at": "2026-12-04T09:08:06+00:00",
+  "ok": true,
+  "mode": "live",
+  "out": "reports/source_verification.json",
+  "total": 65,
+  "summary": {
+   "no_source": 24,
+   "mismatch": 21,
+   "unreachable": 20
+  },
+  "error": null,
+  "finished_at": "2026-12-04T09:09:26+00:00",
+  "recorded_at": "2026-12-04T09:09:26+00:00"
+ }
+}

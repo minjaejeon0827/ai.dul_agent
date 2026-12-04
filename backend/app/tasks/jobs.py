@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
+import time
 import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -220,19 +222,93 @@ class CeleryJobRunner(JobRunner):
         run_job_task.delay(job_type, job_id, params)
 
 
+class AdaptiveJobRunner(JobRunner):
+    """Celery 워커가 있으면 Celery, 없으면 FastAPI BackgroundTasks 로 보내는 실행기.
+
+    예전에는 FastAPI 가 켜질 때 한 번만 워커를 확인해서, 워커를 늦게 켜면 FastAPI 를 다시 시작해야 했습니다.
+    이제는 마지막 확인 결과를 기억해 두고(기본 30초), 오래되면 백그라운드 스레드에서 다시 확인합니다.
+    「연동 상태」 점검이 워커 수를 알려 주면 그 자리에서 바로 전환합니다.
+
+    디자인 패턴: 전략(Strategy) — 작업마다 두 실행 전략 중 하나를 고릅니다.
+    """
+
+    REFRESH_S = 30.0
+
+    def __init__(self, settings: Settings, store: DataStore, workers: int = 0) -> None:
+        super().__init__(settings, store)
+        self._celery = CeleryJobRunner(settings, store)
+        self._background = BackgroundTaskRunner(settings, store)
+        self._workers = workers
+        self._checked_at = time.monotonic()
+        self._lock = threading.Lock()
+        self._refreshing = False
+
+    @property
+    def name(self) -> str:  # type: ignore[override]
+        """지금 쓰는 실행기 이름(celery | background)."""
+        return "celery" if self._workers > 0 else "background"
+
+    @property
+    def workers(self) -> int:
+        """마지막으로 확인한 Celery 워커 수."""
+        return self._workers
+
+    def observe_workers(self, count: int) -> bool:
+        """워커 수를 알려 줍니다. 실행기가 바뀌면 True."""
+        with self._lock:
+            before = self.name
+            self._workers = max(0, int(count))
+            self._checked_at = time.monotonic()
+            changed = before != self.name
+        if changed:
+            logger.info("작업 실행기 전환: %s → %s (워커 %d개)", before, self.name, count)
+        return changed
+
+    def _refresh_in_background(self) -> None:
+        """확인 결과가 오래됐으면 스레드에서 워커 PING(요청 처리는 막지 않음)."""
+        with self._lock:
+            if self._refreshing or time.monotonic() - self._checked_at < self.REFRESH_S:
+                return
+            self._refreshing = True
+
+        def _run() -> None:
+            try:
+                from app.services.infra_probe import ping_workers
+
+                self.observe_workers(len(ping_workers(1.0)))
+            except Exception:  # noqa: BLE001 — 브로커가 꺼져 있으면 워커 0개로 봅니다
+                logger.warning("Celery 워커 재확인 실패 — BackgroundTasks 사용")
+                self.observe_workers(0)
+            finally:
+                self._refreshing = False
+
+        threading.Thread(target=_run, name="celery-refresh", daemon=True).start()
+
+    def _dispatch(self, job_type: str, job_id: str, params: dict[str, Any], background: BackgroundTasks | None) -> None:
+        self._refresh_in_background()
+        runner = self._celery if self._workers > 0 else self._background
+        runner._dispatch(job_type, job_id, params, background)
+
+
 def create_job_runner(settings: Settings, store: DataStore) -> JobRunner:
-    """설정·인프라 상태에 맞는 실행기를 고릅니다."""
+    """설정·인프라 상태에 맞는 실행기를 고릅니다.
+
+    - JOB_RUNNER=background, 또는 Celery 설정이 없으면: BackgroundTasks 고정
+    - Celery 를 쓰도록 설정했고 저장소가 MySQL 이면: AdaptiveJobRunner(워커가 나중에 켜져도 자동 전환)
+      (워커가 같은 MySQL 의 jobs 테이블을 갱신하므로 MySQL 이 필요합니다)
+    """
     wants_celery = settings.job_runner == "celery" or (settings.job_runner == "auto" and settings.celery_broker_url)
     if wants_celery and store.backend == "mysql":
+        workers = 0
         try:
             from app.tasks.celery_app import celery_app
 
-            replies = celery_app.control.ping(timeout=1.0)
-            if replies:
-                logger.info("작업 실행기: Celery (워커 %d개)", len(replies))
-                return CeleryJobRunner(settings, store)
-            logger.warning("Celery 워커 응답 없음 — BackgroundTasks 로 대체")
-        except Exception:
-            logger.warning("Celery 연결 실패 — BackgroundTasks 로 대체")
+            workers = len(celery_app.control.ping(timeout=1.0) or [])
+            logger.info("Celery 워커 %d개 응답", workers)
+        except Exception:  # noqa: BLE001 — 브로커가 꺼져 있어도 서버는 떠야 함(워커 0개로 시작)
+            logger.warning("Celery 브로커 연결 실패 — 워커가 켜지면 자동으로 Celery 로 전환합니다")
+        runner = AdaptiveJobRunner(settings, store, workers)
+        logger.info("작업 실행기: %s (자동 전환)", runner.name)
+        return runner
     logger.info("작업 실행기: FastAPI BackgroundTasks")
     return BackgroundTaskRunner(settings, store)

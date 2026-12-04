@@ -1,8 +1,9 @@
-"""「연동 상태」 점검: 권한, 판정 규칙, Open API 실제 호출(캐시 우회), 비밀값 미노출, 속도 제한."""
+"""「연동 상태」 점검: 권한, 구성 요소 판정(MySQL·Redis·Celery·MCP·크롤러), Open API 실제 호출, 비밀값 미노출."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -11,37 +12,58 @@ import pytest
 
 from app.core.security import Principal, can_check_integrations
 from app.openapi_clients.registry import OpenApiRegistry
+from app.services import integration_check as ic
+from app.services.infra_probe import CeleryProbe, PingResult
 from app.services.integration_check import AUTH_PARTIAL_FIX, IntegrationChecker
+from app.tasks.jobs import AdaptiveJobRunner
 from tests.conftest import make_settings
 
 DATA_KEY = "secret-data-go-kr-key-123"
+EZ_KEY = "secret-easylaw-key-456"
+
+
+@pytest.fixture(autouse=True)
+def _isolate(monkeypatch, tmp_path):
+    """로컬 .env·실행 기록이 섞이지 않게."""
+    monkeypatch.delenv("OPENAPI_OPERATIONS", raising=False)
+    monkeypatch.setenv("CRAWLER_STATUS_PATH", str(tmp_path / "crawler_status.json"))
 
 
 def _clean(**overrides):
     """CELERY·REDIS·Open API 값이 로컬 .env 에서 섞여 들어오지 않게 비워 둔 테스트 설정."""
     base = {"celery_broker_url": None, "celery_result_backend": None, "job_runner": "auto",
             "data_go_kr_service_key": "", "kosis_api_key": "", "careernet_api_key": "", "easylaw_api_key": "",
-            "openapi_timeout_s": 2.0}
+            "openapi_timeout_s": 2.0, "mcp_check": False}
     base.update(overrides)
     return make_settings(**base)
 
 
-def _fake_container(settings, *, store_backend="memory", session_backend="memory", runner="background",
-                    session_ping=True, registry=None):
+def _fake_container(settings, *, store_backend="memory", session_backend="memory", jobs=None,
+                    session_ping=True, registry=None, candidate_stats=None):
     """IntegrationChecker 가 읽는 속성만 가진 가짜 컨테이너."""
 
     async def _ping() -> bool:
         return session_ping
 
+    async def _arun(method: str, *args):
+        assert method == "candidate_stats"
+        return candidate_stats
+
     return SimpleNamespace(
         settings=settings,
         quotes=SimpleNamespace(retriever=SimpleNamespace(store=SimpleNamespace(ids=["Q001", "Q002"])),
                                llm=SimpleNamespace(name="offline-rules")),
-        store=SimpleNamespace(backend=store_backend, pool=SimpleNamespace(ping=lambda: True)),
+        store=SimpleNamespace(backend=store_backend, pool=SimpleNamespace(ping=lambda: True), arun=_arun),
         sessions=SimpleNamespace(backend=session_backend, ping=_ping),
-        jobs=SimpleNamespace(name=runner),
+        jobs=jobs or SimpleNamespace(name="background"),
         openapi=registry or OpenApiRegistry(settings),
     )
+
+
+def _async(value):
+    async def _f(*_args, **_kwargs):
+        return value
+    return _f
 
 
 # ── 권한 ─────────────────────────────────────────────────────────
@@ -68,14 +90,15 @@ def test_status_reports_every_component_without_calling_open_api(client, api_hea
     res = client.get("/api/v1/integrations/status?probe_openapi=false", headers=api_headers)
     assert res.status_code == 200
     body = res.json()
-    assert [c["id"] for c in body["components"]] == ["fastapi", "database", "redis", "celery"]
+    assert [c["id"] for c in body["components"]] == ["fastapi", "database", "redis", "celery", "mcp", "crawler"]
     fastapi = body["components"][0]
     assert fastapi["status"] == "ok" and fastapi["facts"]["quotes_servable"] >= 60
     assert [k["env"] for k in body["openapi"]] == ["DATA_GO_KR_SERVICE_KEY", "KOSIS_API_KEY", "CAREERNET_API_KEY",
                                                   "EASYLAW_API_KEY"]
     assert body["openapi_probed"] is False
-    assert sum(body["counts"].values()) == 8
-    assert body["overall"] in {"ok", "warn", "error"}
+    assert sum(body["counts"].values()) == 10
+    mcp = body["components"][4]
+    assert any(c["label"].startswith("HTTP 모드") for c in mcp["checks"])
     assert "no-store" in res.headers.get("cache-control", "")
 
 
@@ -85,7 +108,7 @@ def test_status_rate_limit(client, api_headers):
     assert codes[:6] == [200] * 6 and 429 in codes
 
 
-# ── 구성 요소 판정 ───────────────────────────────────────────────
+# ── MySQL·Redis ──────────────────────────────────────────────────
 def test_memory_store_with_mysql_wanted_is_an_error_with_a_fix():
     checker = IntegrationChecker(_fake_container(_clean(use_mysql=True)))
     verdict = asyncio.run(checker.check_database())
@@ -94,45 +117,85 @@ def test_memory_store_with_mysql_wanted_is_an_error_with_a_fix():
 
 def test_redis_started_after_fastapi_is_a_warning(monkeypatch):
     checker = IntegrationChecker(_fake_container(_clean(redis_url="redis://127.0.0.1:6399/0", env="development")))
-
-    async def _alive(url: str) -> bool:
-        return True
-
-    monkeypatch.setattr(checker, "ping_redis_url", _alive)
+    monkeypatch.setattr(checker, "ping_redis", _async(PingResult(True, latency_ms=1.0, target="127.0.0.1:6399/0")))
     verdict = asyncio.run(checker.check_redis())
     assert verdict.status == "warn" and "다시 시작" in (verdict.hint or "")
 
 
-def test_redis_in_use_but_not_answering_is_an_error():
+@pytest.mark.parametrize(
+    ("kind", "phrase"),
+    [("refused", "docker start aidul-redis"), ("dns", "127.0.0.1"), ("auth", "비밀번호"), ("timeout", "Docker Desktop")],
+)
+def test_redis_failures_say_why_and_how_to_fix(monkeypatch, kind, phrase):
+    checker = IntegrationChecker(_fake_container(_clean(redis_url="redis://redis:6379/0", env="development")))
+    monkeypatch.setattr(checker, "ping_redis", _async(PingResult(False, kind, "원인", target="redis:6379/0")))
+    verdict = asyncio.run(checker.check_redis())
+    assert verdict.status == "error" and phrase in (verdict.hint or "")
+    assert "redis:6379/0" in verdict.summary
+
+
+def test_redis_in_use_but_not_answering_is_an_error(monkeypatch):
     checker = IntegrationChecker(_fake_container(_clean(), session_backend="redis", session_ping=False))
+    monkeypatch.setattr(checker, "ping_redis", _async(PingResult(False, "refused", "연결이 거부됐어요.")))
     assert asyncio.run(checker.check_redis()).status == "error"
 
 
-@pytest.mark.parametrize(
-    ("runner", "store", "workers", "expected", "phrase"),
-    [
-        ("celery", "mysql", 2, "ok", "워커 2개"),
-        ("celery", "mysql", 0, "error", "--pool=solo"),
-        ("background", "mysql", 1, "warn", "FastAPI만 다시 시작"),
-        ("background", "memory", 1, "warn", "MySQL"),
-        ("background", "mysql", 0, "error", "--pool=solo"),
-    ],
-)
-def test_celery_verdicts(monkeypatch, runner, store, workers, expected, phrase):
+# ── Celery ───────────────────────────────────────────────────────
+def _runner(store_backend="mysql", workers=0):
     settings = _clean(celery_broker_url="redis://127.0.0.1:6399/1")
-    checker = IntegrationChecker(_fake_container(settings, store_backend=store, runner=runner))
+    return settings, AdaptiveJobRunner(settings, SimpleNamespace(backend=store_backend), workers=workers)
 
-    async def _alive(url: str) -> bool:
-        return True
 
-    async def _workers() -> int:
-        return workers
+def _celery_checker(monkeypatch, probe, *, store_backend="mysql", jobs=None, settings=None):
+    if jobs is None:
+        settings, jobs = _runner(store_backend)
+    checker = IntegrationChecker(_fake_container(settings or _clean(celery_broker_url="redis://127.0.0.1:6399/1"),
+                                                 store_backend=store_backend, jobs=jobs))
+    monkeypatch.setattr(checker, "celery_probe", _async(probe))
+    return checker, jobs
 
-    monkeypatch.setattr(checker, "ping_redis_url", _alive)
-    monkeypatch.setattr(checker, "celery_worker_count", _workers)
+
+BROKER_OK = PingResult(True, latency_ms=2.0, target="127.0.0.1:6399/1")
+
+
+def test_worker_started_after_fastapi_switches_to_celery_without_restart(monkeypatch):
+    checker, jobs = _celery_checker(monkeypatch, CeleryProbe("127.0.0.1:6399/1", BROKER_OK, ["celery@PC"]))
+    assert jobs.name == "background"
     verdict = asyncio.run(checker.check_celery())
-    assert verdict.status == expected
-    assert phrase in f"{verdict.summary} {verdict.hint}"
+    assert verdict.status == "ok" and "방금 Celery로 전환" in verdict.summary
+    assert jobs.name == "celery" and [c.status for c in verdict.checks] == ["ok", "ok", "ok"]
+
+
+def test_no_worker_is_an_error_with_the_windows_aware_command(monkeypatch):
+    checker, jobs = _celery_checker(monkeypatch, CeleryProbe("127.0.0.1:6399/1", BROKER_OK, []))
+    verdict = asyncio.run(checker.check_celery())
+    assert verdict.status == "error" and "celery -A app.tasks.celery_app.celery_app worker" in (verdict.hint or "")
+    assert "재시작 없이" in (verdict.hint or "") and jobs.name == "background"
+
+
+def test_windows_worker_command_uses_threads_pool(monkeypatch):
+    monkeypatch.setattr(ic.infra_probe.sys, "platform", "win32")
+    assert ic.infra_probe.worker_command().endswith("--pool=threads --concurrency=2")
+
+
+def test_broker_down_explains_the_cause(monkeypatch):
+    probe = CeleryProbe("127.0.0.1:6399/1", PingResult(False, "refused", "연결이 거부됐어요.", target="127.0.0.1:6399/1"))
+    checker, _ = _celery_checker(monkeypatch, probe)
+    verdict = asyncio.run(checker.check_celery())
+    assert verdict.status == "error" and "연결이 거부됐어요" in verdict.summary
+    assert "docker start aidul-redis" in (verdict.hint or "")
+
+
+def test_localhost_only_reachable_as_127_is_a_warning(monkeypatch):
+    broker = PingResult(True, latency_ms=3.0, target="localhost:6379/1", via_ipv4=True)
+    checker, _ = _celery_checker(monkeypatch, CeleryProbe("localhost:6379/1", broker, ["celery@PC"]))
+    verdict = asyncio.run(checker.check_celery())
+    assert verdict.status == "warn" and "127.0.0.1" in (verdict.hint or "")
+
+
+def test_celery_needs_mysql(monkeypatch):
+    checker, _ = _celery_checker(monkeypatch, CeleryProbe("x", BROKER_OK, ["celery@PC"]), store_backend="memory")
+    assert asyncio.run(checker.check_celery()).status == "warn"
 
 
 def test_celery_without_broker_setting_is_off_not_error():
@@ -141,64 +204,210 @@ def test_celery_without_broker_setting_is_off_not_error():
     assert verdict.status == "off" and "CELERY_BROKER_URL" in verdict.summary
 
 
-def test_celery_broker_down_is_an_error(monkeypatch):
-    checker = IntegrationChecker(_fake_container(_clean(celery_broker_url="redis://127.0.0.1:6399/1")))
+# ── MCP 서버 ─────────────────────────────────────────────────────
+def _mcp_checker(monkeypatch, *, api_keys="svc-key", mcp_key="svc-key", stdio=None, http=None, mcp_check=True):
+    monkeypatch.setattr("app.mcp_server.config.ENV_FILES", ())
+    monkeypatch.delenv("AIDUL_MCP_API_KEY", raising=False)
+    monkeypatch.setenv("AIDEUL_MCP_API_KEY", mcp_key)
+    monkeypatch.setattr("app.mcp_server.config.MCPSettings.model_config",
+                        {**__import__("app.mcp_server.config", fromlist=["x"]).MCPSettings.model_config, "env_file": None})
+    checker = IntegrationChecker(_fake_container(_clean(api_keys=api_keys, mcp_check=mcp_check)))
+    monkeypatch.setattr(checker, "mcp_stdio_check", _async(stdio or {"ok": True, "tools": 11, "backend_ok": True,
+                                                                      "error": "", "kind": ""}))
+    monkeypatch.setattr(checker, "mcp_http_check", _async(http or {"running": False, "ok": False, "tools": 0,
+                                                                    "error": "", "url": "http://127.0.0.1:8765/mcp"}))
+    return checker
 
-    async def _dead(url: str) -> bool:
-        return False
 
-    monkeypatch.setattr(checker, "ping_redis_url", _dead)
-    assert asyncio.run(checker.check_celery()).status == "error"
+def test_mcp_stdio_round_trip_ok(monkeypatch):
+    verdict = asyncio.run(_mcp_checker(monkeypatch).check_mcp())
+    assert verdict.status == "ok" and "도구 11개" in verdict.summary and "FastAPI 왕복" in verdict.summary
+    assert [c.status for c in verdict.checks] == ["ok", "ok", "off"]
+
+
+def test_mcp_key_not_in_api_keys_is_an_error_naming_the_variable(monkeypatch):
+    verdict = asyncio.run(_mcp_checker(monkeypatch, mcp_key="other").check_mcp())
+    assert verdict.status == "error" and "AIDEUL_MCP_API_KEY" in verdict.summary
+    assert "API_KEYS" in (verdict.hint or "")
+
+
+def test_mcp_backend_rejection_is_reported(monkeypatch):
+    stdio = {"ok": True, "tools": 11, "backend_ok": False, "error": "[HTTP_403] API 키", "kind": "auth"}
+    verdict = asyncio.run(_mcp_checker(monkeypatch, stdio=stdio).check_mcp())
+    assert verdict.status == "error" and "API_KEYS" in (verdict.hint or "")
+
+
+def test_mcp_http_mode_is_checked_when_running(monkeypatch):
+    http = {"running": True, "ok": True, "tools": 11, "error": "", "url": "http://127.0.0.1:8765/mcp"}
+    verdict = asyncio.run(_mcp_checker(monkeypatch, http=http).check_mcp())
+    assert verdict.status == "ok" and "stdio·HTTP" in verdict.summary
+
+
+def test_mcp_settings_also_read_aidul_prefix(monkeypatch):
+    from app.mcp_server.config import MCPSettings
+
+    monkeypatch.delenv("AIDEUL_MCP_API_KEY", raising=False)
+    monkeypatch.setenv("AIDUL_MCP_API_KEY", "renamed-key")
+    monkeypatch.setenv("PORT", "8080")  # Cloud Run 의 PORT 는 MCP 포트로 읽으면 안 됨
+    settings = MCPSettings(_env_file=None)
+    assert settings.api_key.get_secret_value() == "renamed-key" and settings.port == 8765
+
+
+def test_real_mcp_stdio_server_starts_and_lists_eleven_tools(monkeypatch):
+    """FastAPI 가 MCP 서버를 실제로 stdio 로 띄워 도구 목록을 받습니다(백엔드 없음 → 왕복은 unreachable)."""
+    monkeypatch.setenv("AIDEUL_MCP_API_BASE_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("AIDEUL_MCP_MAX_RETRIES", "0")
+    monkeypatch.setenv("AIDEUL_MCP_TIMEOUT_SECONDS", "2")
+    from app.mcp_server.config import MCPSettings
+
+    checker = IntegrationChecker(_fake_container(_clean(mcp_check=True, mcp_check_timeout_s=40)))
+    out = asyncio.run(checker.mcp_stdio_check(MCPSettings()))
+    assert out["ok"] and out["tools"] == ic.MCP_TOOL_COUNT
+    assert not out["backend_ok"] and out["kind"] == "unreachable"
+
+
+# ── 웹크롤러 ─────────────────────────────────────────────────────
+def _write_status(tmp_path, data):
+    (tmp_path / "crawler_status.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+RUN_OK = {"ok": True, "mode": "fixtures", "finished_at": "2026-12-04T08:08:01+00:00", "candidates": 22,
+          "by_status": {"collected": 16, "duplicate": 3, "excluded": 3},
+          "sources": {"attempted": 3, "ok": 3, "blocked": 0, "failed": 0},
+          "fetchers": {"static": {"pages": 2, "failed": 0, "error": None},
+                       "selenium": {"pages": 1, "failed": 0, "error": None}},
+          "mysql": {"requested": False, "saved": None, "error": None}}
+
+
+def test_crawler_never_run_is_off_with_the_first_command(tmp_path):
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "off" and "crawler.run_crawl --fixtures" in (verdict.hint or "")
+
+
+def test_crawler_run_record_is_shown(tmp_path):
+    _write_status(tmp_path, {"run_crawl": RUN_OK, "verify_sources": {
+        "ok": True, "finished_at": "2026-12-04T08:08:03+00:00", "summary": {"verified": 3, "mismatch": 1}}})
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "ok" and "후보 22건" in verdict.summary and "Selenium 1쪽" in verdict.summary
+    labels = {c.label.split(" ")[0]: c.status for c in verdict.checks}
+    assert labels["Selenium"] == "ok" and labels["BeautifulSoup4"] == "ok" and labels["원문"] == "ok"
+
+
+def test_crawler_selenium_failure_is_an_error(tmp_path):
+    bad = json.loads(json.dumps(RUN_OK))
+    bad["fetchers"]["selenium"] = {"pages": 0, "failed": 1, "error": "SessionNotCreatedException: version"}
+    _write_status(tmp_path, {"run_crawl": bad})
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "error" and "chromedriver" in (verdict.hint or "")
+
+
+def test_crawler_mysql_candidates_are_counted(tmp_path):
+    rec = json.loads(json.dumps(RUN_OK))
+    rec["mysql"] = {"requested": True, "saved": 16, "error": None}
+    _write_status(tmp_path, {"run_crawl": rec})
+    container = _fake_container(_clean(), store_backend="mysql",
+                                candidate_stats={"count": 16, "last_at": "2026-12-04T17:08:01"})
+    verdict = asyncio.run(IntegrationChecker(container).check_crawler())
+    mysql = next(c for c in verdict.checks if c.label.startswith("MySQL"))
+    assert mysql.status == "ok" and mysql.summary.startswith("16건")
+
+
+def test_run_crawl_cli_writes_the_record_the_tab_reads(tmp_path):
+    """오프라인 고정 HTML(정적 소스만)로 실제 CLI 를 돌리고, 탭이 그 기록을 읽는지."""
+    from crawler.run_crawl import ROOT, main
+    from crawler.status import read_status
+
+    code = main(["--fixtures", str(ROOT / "tests" / "fixtures" / "crawler"), "--out", str(tmp_path / "out"),
+                 "--only", "wikisource_yun_dongju", "gutenberg_anne"])
+    record = read_status()["run_crawl"]
+    assert code == 0 and record["ok"] and record["mode"] == "fixtures" and record["candidates"] > 0
+    assert record["fetchers"]["static"]["pages"] == 2 and record["sources"]["ok"] == 2
+    verdict = asyncio.run(IntegrationChecker(_fake_container(_clean())).check_crawler())
+    assert verdict.status == "ok"
 
 
 # ── Open API 실제 호출 ───────────────────────────────────────────
 GATEWAY_30 = (b"<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg>"
               b"<returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode>"
               b"</cmmMsgHeader></OpenAPI_ServiceResponse>")
+STD_OK = {"response": {"header": {"resultCode": "00", "resultMsg": "OK"},
+                       "body": {"items": {"item": [{"name": "센터"}]}, "totalCount": 1}}}
 
 
 def _transport(calls: list[str]) -> httpx.MockTransport:
-    """youth_center 는 성공, youth_mental 은 활용신청 안 됨(30), 나머지 data.go.kr 은 성공, easylaw 는 성공."""
+    """youth_mental 은 활용신청 안 됨(30), kcps 는 요청변수 응답(인증 통과), 나머지 성공, 생활법령은 헤더 키 확인."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         if "getYouthCnslCohortSttsMtlService" in request.url.path:
             return httpx.Response(200, content=GATEWAY_30)
+        if "KorKcpsSurveyResp" in request.url.path:
+            return httpx.Response(200, json={"header": {"resultCode": "10", "resultMsg": "INVALID_REQUEST_PARAMETER_ERROR"}})
         if "easylaw" in request.url.host:
-            assert "apiKey" not in parse_qs(urlparse(str(request.url)).query)  # 키 없으면 공개 호출
-            return httpx.Response(200, json={"data": [{"groupNm": "가족"}]})
+            assert request.headers["SERVICE-KEY"] == EZ_KEY
+            assert "serviceKey" not in parse_qs(urlparse(str(request.url)).query)
+            return httpx.Response(200, json=STD_OK)
         if "odcloud" in request.url.host:
             return httpx.Response(200, json={"data": [{"구분": "1"}], "totalCount": 1})
-        body = {"response": {"header": {"resultCode": "00", "resultMsg": "OK"},
-                             "body": {"items": {"item": [{"name": "센터"}]}, "totalCount": 1}}}
-        return httpx.Response(200, json=body)
+        if "1170000" in request.url.path:
+            return httpx.Response(200, text="<LawSearch><totalCnt>1</totalCnt><resultCode>00</resultCode>"
+                                             "<resultMsg>success</resultMsg><law id=\"1\"><법령명한글>청소년 보호법</법령명한글>"
+                                             "</law></LawSearch>", headers={"Content-Type": "application/xml"})
+        return httpx.Response(200, json=STD_OK)
 
     return httpx.MockTransport(handler)
 
 
 def test_probe_groups_results_by_key_and_explains_partial_auth_failures():
     calls: list[str] = []
-    settings = _clean(data_go_kr_service_key=DATA_KEY)
+    settings = _clean(data_go_kr_service_key=DATA_KEY, easylaw_api_key=EZ_KEY)
     registry = OpenApiRegistry(settings, transport=_transport(calls))
-    report = asyncio.run(IntegrationChecker(_fake_container(settings, registry=registry)).run(probe_openapi=True))
-    keys = {k.env: k for k in report.openapi}
+    keys = {k.env: k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=registry))
+                                          .check_openapi(True))}
 
     data = keys["DATA_GO_KR_SERVICE_KEY"]
     by_source = {s.source: s for s in data.sources}
-    assert data.configured and data.status == "warn"
+    assert data.configured and data.status == "warn" and len(data.sources) == 8
     assert by_source["youth_center"].status == "ok" and by_source["youth_center"].items == 1
     assert by_source["youth_mental"].status == "error" and by_source["youth_mental"].code == "UPSTREAM_AUTH"
-    assert by_source["youth_mental"].summary.startswith("SERVICE_KEY_IS_NOT_REGISTERED_ERROR(30)")
-    assert by_source["kcps_survey"].status == "off" and by_source["kcps_survey"].code == "OP_NOT_CONFIGURED"
-    assert data.hint is not None and data.hint.startswith(AUTH_PARTIAL_FIX)
+    assert by_source["kcps_survey"].status == "ok" and "인증은 통과" in by_source["kcps_survey"].summary
+    assert by_source["law_search"].items == 1
+    assert data.hint == AUTH_PARTIAL_FIX
 
-    assert keys["KOSIS_API_KEY"].status == "off" and not keys["KOSIS_API_KEY"].configured
-    assert all(s.status == "off" for s in keys["CAREERNET_API_KEY"].sources)
     easylaw = keys["EASYLAW_API_KEY"]
-    assert easylaw.status == "ok" and "공개 주소" in easylaw.summary
-    assert report.overall == "warn"
+    assert easylaw.status == "ok" and {s.source for s in easylaw.sources} == {"easylaw_search", "lifelaw_qna",
+                                                                              "lifelaw_info"}
+    assert keys["KOSIS_API_KEY"].status == "off" and not keys["KOSIS_API_KEY"].configured
     assert not any("kosis" in path for path in calls)  # 키가 없는 소스는 부르지 않음
-    assert DATA_KEY not in report.model_dump_json()  # 비밀값 미노출
+    dumped = json.dumps([k.model_dump() for k in keys.values()], ensure_ascii=False)
+    assert DATA_KEY not in dumped and EZ_KEY not in dumped  # 비밀값 미노출
+
+
+def test_empty_easylaw_key_is_off_not_public():
+    keys = {k.env: k for k in asyncio.run(IntegrationChecker(_fake_container(_clean())).check_openapi(True))}
+    assert keys["EASYLAW_API_KEY"].status == "off" and "EASYLAW_API_KEY" in (keys["EASYLAW_API_KEY"].hint or "")
+
+
+def test_auth_failure_hint_is_specific_to_the_key():
+    def handler(request):
+        return httpx.Response(401, text="Unauthorized")
+
+    settings = _clean(easylaw_api_key=EZ_KEY)
+    registry = OpenApiRegistry(settings, transport=httpx.MockTransport(handler))
+    keys = {k.env: k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=registry))
+                                          .check_openapi(True))}
+    assert keys["EASYLAW_API_KEY"].status == "error" and "open.easylaw.go.kr" in (keys["EASYLAW_API_KEY"].hint or "")
+
+
+def test_quota_is_a_warning_not_a_key_error():
+    def handler(request):
+        return httpx.Response(429, text="Too Many Requests")
+
+    settings = _clean(kosis_api_key="kosis-key")
+    registry = OpenApiRegistry(settings, transport=httpx.MockTransport(handler))
+    kosis = next(k for k in asyncio.run(IntegrationChecker(_fake_container(settings, registry=registry))
+                                        .check_openapi(True)) if k.env == "KOSIS_API_KEY")
+    assert kosis.status == "warn" and kosis.sources[0].status == "warn"
 
 
 def test_probe_bypasses_the_cache_so_a_fixed_key_shows_up_immediately():
@@ -219,9 +428,8 @@ def test_unreachable_open_api_is_reported_per_source():
 
     settings = _clean(kosis_api_key="kosis-secret")
     registry = OpenApiRegistry(settings, transport=httpx.MockTransport(handler))
-    report = asyncio.run(IntegrationChecker(_fake_container(settings, registry=registry)).run(probe_openapi=True))
-    kosis = next(k for k in report.openapi if k.env == "KOSIS_API_KEY")
+    keys = asyncio.run(IntegrationChecker(_fake_container(settings, registry=registry)).check_openapi(True))
+    kosis = next(k for k in keys if k.env == "KOSIS_API_KEY")
     assert kosis.status == "error" and kosis.sources[0].code == "UPSTREAM_FAILED"
     assert "방화벽" in (kosis.hint or "")
-    assert report.overall == "error"
-    assert "kosis-secret" not in report.model_dump_json()
+    assert "kosis-secret" not in json.dumps(kosis.model_dump(), ensure_ascii=False)

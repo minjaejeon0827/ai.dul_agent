@@ -128,6 +128,68 @@ GATEWAY_ERROR_HINTS: dict[str, str] = {
 }
 AUTH_ERROR_CODES = {"20", "30", "31", "32"}
 
+# ── 제공기관 결과코드 판별 ─────────────────────────────────────────────
+# 결과코드의 '숫자 뜻'은 기관마다 다릅니다. 예) 공공데이터포털 표준: 03=NODATA,
+# 국가법령정보(GW) 활용가이드: 02·03=인증실패, 공공데이터포털 GW 개발가이드 예시: 02·03=인증키 오류,
+# 육아정책연구소: 100=접근금지·101=인증실패. 그래서 코드만으로 판단하지 않고 메시지를 먼저 읽습니다.
+SUCCESS_CODES = {"0", "00", "000", "200", "INFO-000", "NORMAL_CODE"}
+AUTH_CODES = {"100", "101", "401", "403"}
+QUOTA_CODES = {"22", "23", "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"}
+PARAM_CODES = {"10", "11", "INVALID_REQUEST_PARAMETER_ERROR", "NO_MANDATORY_REQUEST_PARAMETERS_ERROR"}
+_AUTH_WORDS = ("인증", "SERVICE_KEY", "SERVICEKEY", "SERVICE KEY", "SERVICE-KEY", "ACCESS KEY", "ACCESSKEY", "API KEY",
+               "APIKEY", "AUTHENTICAT", "AUTHORIZ", "UNAUTHORIZED", "FORBIDDEN", "접근금지", "접근 금지", "접근 권한", "권한이 없",
+               "NOT_REGISTERED", "NOT REGISTERED", "UNREGISTERED", "EXPIRED", "기간만료", "기간 만료", "등록되지 않은 키",
+               "ACCESS_DENIED", "ACCESS DENIED")
+_NODATA_WORDS = ("NODATA", "NO_DATA", "NO DATA", "데이터없", "데이터 없", "결과없", "결과 없", "결과가 없", "자료가 없",
+                 "조회결과 없", "조회된 데이터가 없")
+_QUOTA_WORDS = ("LIMITED", "EXCEED", "초과", "호출가능", "호출 가능", "TOO MANY")
+_PARAM_WORDS = ("PARAM", "파라미터", "파라메터", "요청변수", "요청 변수", "필수", "INVALID", "잘못된", "MANDATORY")
+
+ResultKind = str  # "ok" | "nodata" | "auth" | "param" | "quota" | "error"
+
+
+def classify_result(code: Any, message: Any = "") -> ResultKind:
+    """제공기관 결과코드·메시지를 종류로 나눕니다.
+
+    판단 순서: 성공 코드 → 메시지(인증 > 데이터 없음 > 한도 > 요청변수) → 코드 표 → 그 밖은 오류.
+    메시지에 '인증'이 들어 있으면 코드가 03 이어도 '데이터 없음'이 아니라 인증 오류로 봅니다
+    (국가법령정보 GW 의 03 = '인증실패 : 인증키 파라메터를 확인해 주시기 바랍니다.').
+
+    Args:
+        code: resultCode(없으면 None).
+        message: resultMsg 등 기관 메시지.
+
+    Returns:
+        "ok" | "nodata" | "auth" | "param" | "quota" | "error"
+    """
+    text = str(code if code is not None else "").strip().upper()
+    msg = str(message or "").upper()
+    if text in SUCCESS_CODES or (not text and not msg):
+        return "ok"
+    if any(word in msg for word in _AUTH_WORDS):
+        return "auth"
+    if any(word in msg for word in _NODATA_WORDS):
+        return "nodata"
+    if any(word in msg for word in _QUOTA_WORDS):
+        return "quota"
+    if any(word in msg for word in _PARAM_WORDS):
+        return "param"
+    if text in AUTH_CODES:
+        return "auth"
+    if text in QUOTA_CODES:
+        return "quota"
+    if text in PARAM_CODES:
+        return "param"
+    if text in {"03", "3"}:  # 공공데이터포털 표준의 NODATA_ERROR(메시지가 비어 있을 때만)
+        return "nodata"
+    return "error"
+
+
+def looks_like_html(body: bytes) -> bool:
+    """응답이 JSON·XML 이 아니라 HTML 페이지인지(점검 안내·로그인·오류 페이지 등)."""
+    head = body[:200].lstrip().lower()
+    return head.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<script"))
+
 
 def gateway_error(data: Any) -> tuple[str, str] | None:
     """공공데이터포털 게이트웨이가 보낸 오류(OpenAPI_ServiceResponse/cmmMsgHeader)를 찾습니다.
@@ -148,6 +210,33 @@ def gateway_error(data: Any) -> tuple[str, str] | None:
         code = str(header.get("returnReasonCode") or "99").strip().zfill(2)
         name = str(header.get("returnAuthMsg") or header.get("errMsg") or "").strip()
         return code, name
-    except Exception:  # noqa: BLE001 — 판별 실패는 '오류 아님'으로 보고 일반 처리 경로로
+    except Exception:
         logger.debug("게이트웨이 오류 판별 실패", exc_info=True)
         return None
+
+
+def result_header(data: Any) -> tuple[Any, str]:
+    """응답에서 (resultCode, resultMsg)를 찾습니다.
+
+    지원 형태: response/header(공공데이터포털 표준), header(육아정책연구소·청소년 API JSON),
+    루트 바로 아래 resultCode(국가법령정보 GW 의 <LawSearch>), 루트가 한 겹 더 있는 XML 변환 결과.
+    """
+    try:
+        if not isinstance(data, dict):
+            return None, ""
+        candidates: list[Any] = [data, data.get("response")]
+        if len(data) == 1:  # XML 변환 결과 {루트태그: {...}}
+            only = next(iter(data.values()))
+            candidates += [only, only.get("response") if isinstance(only, dict) else None]
+        for node in candidates:
+            if not isinstance(node, dict):
+                continue
+            header = node.get("header")
+            for holder in (header, node):
+                if isinstance(holder, dict) and ("resultCode" in holder or "resultMsg" in holder):
+                    return holder.get("resultCode"), str(holder.get("resultMsg") or "")
+        return None, ""
+    except Exception:
+        logger.debug("결과 헤더 판별 실패", exc_info=True)
+        return None, ""
+

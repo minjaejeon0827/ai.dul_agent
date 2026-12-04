@@ -613,6 +613,7 @@ a { color: var(--sky); }
 .mark--pending { stroke: #cfd7dd; }
 
 .sources { margin-top: 10px; font-size: var(--t-sm); }
+.subchecks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; font-size: var(--t-sm); }
 .sources summary { cursor: pointer; color: var(--ink-soft); }
 .sources ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
 .source { display: flex; gap: 10px; }

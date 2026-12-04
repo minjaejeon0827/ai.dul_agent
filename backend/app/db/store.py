@@ -81,6 +81,10 @@ class DataStore(ABC):
     @abstractmethod
     def counts(self) -> dict[str, int]: ...
 
+    def candidate_stats(self) -> dict[str, Any] | None:
+        """수집기(--mysql)가 저장한 quote_candidates 건수·마지막 수집 시각. MySQL 이 아니면 None."""
+        return None
+
     # ── 비동기 래퍼(블로킹 DB 호출을 스레드로 위임) ──
     async def arun(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """동기 메서드를 스레드 풀에서 실행합니다."""
@@ -362,6 +366,13 @@ class MySQLStore(DataStore):
             row = self.pool.fetch_one(f"SELECT COUNT(*) AS n FROM {table}")  # nosec B608 - 상수 테이블명
             out[table] = int(row["n"]) if row else 0
         return out
+
+    def candidate_stats(self) -> dict[str, Any] | None:
+        row = self.pool.fetch_one("SELECT COUNT(*) AS n, MAX(collected_at) AS last_at FROM quote_candidates")
+        if not row:
+            return {"count": 0, "last_at": None}
+        last = row.get("last_at")
+        return {"count": int(row.get("n") or 0), "last_at": last.isoformat() if hasattr(last, "isoformat") else last}
 
 
 def utcnow() -> datetime:

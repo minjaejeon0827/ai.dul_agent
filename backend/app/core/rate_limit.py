@@ -59,9 +59,15 @@ def _storage_uri() -> str:
     return "memory://"
 
 
+_STORAGE_URI = _storage_uri()
 limiter = Limiter(
     key_func=principal_or_ip,
     default_limits=[get_settings().rate_limit_default],
-    storage_uri=_storage_uri(),
+    storage_uri=_STORAGE_URI,
+    # Redis 가 실행 중에 꺼져도 모든 API 가 500 이 되지 않도록: 메모리 저장소로 잠시 넘어가 제한을 계속하고,
+    # Redis 가 돌아오면 다시 씁니다(「연동 상태」 점검도 Redis 가 꺼진 상태에서 원인을 알려 줄 수 있어야 함).
+    in_memory_fallback_enabled=True,
+    swallow_errors=True,
+    storage_options={"socket_connect_timeout": 1, "socket_timeout": 1} if _STORAGE_URI.startswith("redis") else {},
     headers_enabled=False,
 )

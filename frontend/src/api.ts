@@ -89,14 +89,16 @@ export type Me = { subject: string; kind: "user" | "service"; scopes: string[]; 
 
 // 「연동 상태」 점검 결과. ok=정상, warn=확인 필요, error=문제 있음, off=사용 안 함(설정 전)
 export type CheckStatus = "ok" | "warn" | "error" | "off";
+export type SubCheck = { label: string; status: CheckStatus; summary: string };
 export type ComponentCheck = {
-  id: "fastapi" | "database" | "redis" | "celery";
+  id: "fastapi" | "database" | "redis" | "celery" | "mcp" | "crawler";
   name: string;
   status: CheckStatus;
   summary: string;
   hint: string | null;
   latency_ms: number | null;
   facts: Record<string, unknown>;
+  checks?: SubCheck[];
 };
 export type SourceCheck = {
   source: string;

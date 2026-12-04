@@ -63,7 +63,7 @@ Nov 28, 2026 · @전민재
 | --- | --- | --- | --- | --- |
 | 신청 | [한국저작권위원회 공유(만료)저작물 API](https://www.data.go.kr/data/15158766/openapi.do) | 가능 | 공공누리 제1유형 + ‘제3자 권리 포함’ 표시. [저작자 사후 70년이 지난 만료 저작물](https://www.data.go.kr/data/1454/linked.do)은 별도 허락 없이 자유 이용 | 저작물 약 16만 건의 제목·저작자·제작연도 조회. 인용문 후보 수집 |
 | 신청 | [커리어넷 OpenAPI (한국직업능력연구원)](https://www.data.go.kr/data/15057133/openapi.do) | 가능 | 공공누리 제1유형. ‘제3자 권리 포함’ 표시가 있어 콘텐츠별 저작권 확인 필요. [회원가입·인증키 신청·담당자 승인](https://www.career.go.kr/cnet/front/openapi/openApiUseGuideCenter.do) 필요 | 직업정보, 주니어 직업정보, 학과정보, 진로상담, 진로심리검사. PDF의 ‘진로·적성·미래’ 주제 |
-| 신청 | [법제처 국가법령정보·생활법령 API](https://easylaw.go.kr/CSP/InfoCopyright.laf) | 가능 | 법률·고시·판결은 [저작권법 제7조](https://korea.legal/wiki/%ec%a0%80%ec%9e%91%ea%b6%8c%eb%b2%95-%ec%a0%9c7%ec%a1%b0/)에 따라 보호 대상이 아님. 생활법령정보는 영리 목적 포함 자유 활용 | 아동복지법, 가정폭력, 양육 관련 질문에 답하는 도구 |
+| 신청 | [법제처 국가법령정보·생활법령 API](https://open.easylaw.go.kr/Main.do) | 가능 | 법률·고시·판결은 [저작권법 제7조](https://korea.legal/wiki/%ec%a0%80%ec%9e%91%ea%b6%8c%eb%b2%95-%ec%a0%9c7%ec%a1%b0/)에 따라 보호 대상이 아님. 생활법령정보는 영리 목적 포함 자유 활용 | 아동복지법, 가정폭력, 양육 관련 질문에 답하는 도구 |
 
 ## 국내: AI 학습용 데이터 (PEFT 학습 원천)
 

@@ -12,6 +12,8 @@ quotes.json 의 각 문구에 대해 출처 페이지를 받아(robots·허용 �
 사용:
     python -m crawler.verify_sources --out reports/source_verification.json
     python -m crawler.verify_sources --fixtures tests/fixtures/crawler   # 오프라인 재현
+
+실행이 끝나면 reports/crawler_status.json 의 verify_sources 구역에 판정 건수를 남깁니다(「연동 상태」 탭).
 """
 
 from __future__ import annotations
@@ -27,7 +29,8 @@ from bs4 import BeautifulSoup
 from rapidfuzz import fuzz
 
 from crawler.fetchers import FetchBlocked, FetchPolicy, HttpxFetcher
-from crawler.run_crawl import fixture_server, load_config
+from crawler.run_crawl import _relative, fixture_server, load_config
+from crawler.status import now_iso, record, short_error
 
 logger = logging.getLogger("verify_sources")
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     fetcher: HttpxFetcher | None = None
+    run: dict = {"started_at": now_iso(), "ok": False, "mode": "fixtures" if args.fixtures else "live",
+                 "out": _relative(args.out), "total": 0, "summary": {}, "error": None}
     try:
         quotes = [q for q in json.loads(args.quotes.read_text(encoding="utf-8")) if q.get("servable", True)]
         config = load_config(args.config)
@@ -115,13 +120,16 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text(json.dumps({"summary": summary, "threshold": THRESHOLD, "results": results},
                                        ensure_ascii=False, indent=1), encoding="utf-8")
         logger.info("요약 %s → %s", summary, args.out)
+        run.update(ok=True, total=len(results), summary=summary)
         return 0
-    except Exception:
+    except Exception as exc:
+        run["error"] = short_error(exc)
         logger.exception("원문 대조 실패")
         return 1
     finally:
         if fetcher:
             fetcher.close()
+        record("verify_sources", {**run, "finished_at": now_iso()})
 
 
 if __name__ == "__main__":

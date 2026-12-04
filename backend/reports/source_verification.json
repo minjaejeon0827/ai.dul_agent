@@ -1,7 +1,8 @@
 {
  "summary": {
   "no_source": 24,
-  "unreachable": 41
+  "mismatch": 21,
+  "unreachable": 20
  },
  "threshold": 90.0,
  "results": [
@@ -114,168 +115,168 @@
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 학이",
    "url": "https://ctext.org/analects/xue-er",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 12.5
   },
   {
    "quote_id": "Q015",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 학이",
    "url": "https://ctext.org/analects/xue-er",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 11.1
   },
   {
    "quote_id": "Q016",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 위정",
    "url": "https://ctext.org/analects/wei-zheng",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 14.3
   },
   {
    "quote_id": "Q017",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 이인",
    "url": "https://ctext.org/analects/li-ren",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 15.4
   },
   {
    "quote_id": "Q018",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 옹야",
    "url": "https://ctext.org/analects/yong-ye",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 8.7
   },
   {
    "quote_id": "Q019",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 술이",
    "url": "https://ctext.org/analects/shu-er",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 13.3
   },
   {
    "quote_id": "Q020",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자한",
    "url": "https://ctext.org/analects/zi-han",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q021",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자한",
    "url": "https://ctext.org/analects/zi-han",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 10.0
   },
   {
    "quote_id": "Q022",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 선진",
    "url": "https://ctext.org/analects/xian-jin",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q023",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 안연",
    "url": "https://ctext.org/analects/yan-yuan",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 13.3
   },
   {
    "quote_id": "Q024",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자로",
    "url": "https://ctext.org/analects/zi-lu",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q025",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 자로",
    "url": "https://ctext.org/analects/zi-lu",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q026",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 위정",
    "url": "https://ctext.org/analects/wei-zheng",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q027",
    "author": "공자(제자 편찬)",
    "work_title": "논어 · 이인",
    "url": "https://ctext.org/analects/li-ren",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 15.0
   },
   {
    "quote_id": "Q028",
    "author": "노자",
    "work_title": "도덕경 64장",
    "url": "https://ctext.org/dao-de-jing",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 13.3
   },
   {
    "quote_id": "Q029",
    "author": "노자",
    "work_title": "도덕경 64장",
    "url": "https://ctext.org/dao-de-jing",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 13.3
   },
   {
    "quote_id": "Q030",
    "author": "노자",
    "work_title": "도덕경 8장",
    "url": "https://ctext.org/dao-de-jing",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q031",
    "author": "노자",
    "work_title": "도덕경 33장",
    "url": "https://ctext.org/dao-de-jing",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 13.3
   },
   {
    "quote_id": "Q032",
    "author": "노자",
    "work_title": "도덕경 41장",
    "url": "https://ctext.org/dao-de-jing",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 0.0
   },
   {
    "quote_id": "Q033",
    "author": "장자",
    "work_title": "장자 · 인간세",
    "url": "https://ctext.org/zhuangzi/man-in-the-world",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 9.1
   },
   {
    "quote_id": "Q034",
    "author": "장자",
    "work_title": "장자 · 추수",
    "url": "https://ctext.org/zhuangzi/floods-of-autumn",
-   "status": "unreachable",
-   "score": null
+   "status": "mismatch",
+   "score": 13.3
   },
   {
    "quote_id": "Q035",

@@ -106,23 +106,40 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
   "total": 2, "raw_format": "xml", "license_note": "무료, 개발·운영 자동승인", "fetched_at": 1764572400.1, "cached": false }
 ```
 
-| source | 데이터 | 비고 |
-|---|---|---|
-| `kosis_list` | KOSIS 통계목록 | KOSIS 키 |
-| `kcps_survey` | 한국아동패널 설문 응답 | 상세기능 경로 설정 필요 |
-| `kececp_stats` | 영유아교육·보육패널 주요 통계 | 상세기능 경로 설정 필요 |
-| `youth_mental` | 청소년 상담 정신건강 문제 현황 | |
-| `youth_goal` | 청소년 상담 학업·진로 문제 현황 | |
-| `youth_center` | 청소년상담복지센터 | 위기 안내 시 기관 연결 |
-| `youth1388` | 청소년1388 이용자 문제상태 현황 | odcloud |
-| `copyright_expired` | 공유(만료)저작물 텍스트 목록 | **XML 전용** → JSON 변환, 상세기능 경로 설정 필요 |
-| `careernet` | 커리어넷 진로정보(직업·학과·상담·자료·심리검사) | 커리어넷 키 |
-| `law_search` | 국가법령정보 법령 검색 | |
-| `easylaw_search` | 생활법령 검색 | |
-| `lifelaw_qna` | 생활법령 백문백답 | 상세기능 경로 설정 필요 |
-| `lifelaw_info` | 생활법령 정보조회 | 상세기능 경로 설정 필요 |
+각 기관 활용명세(사용자 제공 문서: 공공데이터포털 GW 개발가이드, KOSIS 개발가이드, 국가법령정보 GW 활용가이드 2022-10-19,
+커리어넷 이용매뉴얼 V4.1.2, 생활법령검색조회 명세)대로 호출합니다.
 
-상세기능 경로를 확인하지 못한 API(`kcps_survey`, `kececp_stats`, `copyright_expired`, `lifelaw_qna`, `lifelaw_info`)는 추측으로 호출하지 않고 `503 OP_NOT_CONFIGURED` 를 돌려줍니다. 활용신청 후 `OPENAPI_OPERATIONS` 환경 변수(JSON, 키는 `kcps_survey`·`kececp_stats`·`copyright_text_list`·`qna_list`·`lifelaw_info`)로 경로를 넣으세요.
+| source | 데이터 | 호출 주소(상세기능) | 인증키 | 주요 파라미터 |
+|---|---|---|---|---|
+| `kosis_list` | KOSIS 통계목록 | `kosis.kr/openapi/statisticsList.do?method=getList` | KOSIS(`apiKey`) | `vwCd`(기본 MT_ZTITLE), `parentListId`(필수, 기본 A) |
+| `kcps_survey` | 한국아동패널 설문 응답 | `B552655/KorKcpsSurveyResp/getKorKcpsSurveyResp` | data.go.kr | `srvyId`(필수), `lclsfCd`, `ctgryCd` — 결과형식 `_type=json` |
+| `kececp_stats` | 영유아교육·보육패널 주요 통계 | `B552655/KorKececpStats/{heightStats…kdstStats}` | data.go.kr | `stat`=height·weight·income·expense·father_work·mother_work·kdst |
+| `youth_mental` | 청소년 상담 정신건강 문제 현황 | `1383000/yhis/getYouthCnslCohortSttsMtlService/getYouthCnslCohortSttsMtlList` | data.go.kr | `xIdx`, `yIdx` — `type=json` |
+| `youth_goal` | 청소년 상담 학업·진로 문제 현황 | `…/getYouthCnslCohortSttsGoalService/getYouthCnslCohortSttsGoalList` | data.go.kr | `xIdx`, `yIdx` |
+| `youth_center` | 청소년상담복지센터 | `1383000/gmis/teenDscsnSrcnServiceV2/getTeenDscsnSrcnListV2` | data.go.kr | `cnterNm`, `ctpvNm`, `sggNm` |
+| `youth1388` | 청소년1388 이용자 문제상태 현황 | `api.odcloud.kr/api/15153570/v1/uddi:…` | data.go.kr | `page`, `perPage` |
+| `copyright_expired` | 공유(만료)저작물 목록 | `B552546/ShrWrtgService/get{Txt,Img,Mtmd}ExpWrtgList` | data.go.kr | `kind`=text·image·multimedia, `authorNameKor`, `writingName`, `icnNo` — **XML 전용** |
+| `careernet` | 커리어넷 진로정보 | `jobs.json`·`juniorjobsinfo.json`·`getOpenApi`(SCHOOL·MAJOR·COUNSEL·COSE)·`inspct/openapi/v2/tests` | 커리어넷(`apiKey`, 심리검사는 `apikey`) | `kind`=jobs·junior_jobs·school·major·counsel·edu_material·psych_tests, `searchJobNm`, `gubun` |
+| `law_search` | 국가법령정보 목록 | `1170000/law/{law,admrul,ordin,trty,expc,detc,licbyl,lstrm}SearchList.do` | data.go.kr | `target`(기본 law), `query`(기본 *) — **XML**, 루트 `<LawSearch>` |
+| `easylaw_search` | 생활법령 키워드통합검색·검색분류목록 | `open.easylaw.go.kr/api/lifelawsearch/getSearchAllKeywordList.do` 외 | 생활법령(**요청 헤더 `SERVICE-KEY`**) | `kind`=keyword(기본)·group, `txtQuery`(group 외 필수), `chkClsno1~17` |
+| `lifelaw_qna` | 생활법령 백문백답 법령명 검색 | `…/getMaskMAnswerLawNameList.do` | 생활법령(헤더) | `txtQuery`(필수) |
+| `lifelaw_info` | 생활법령 분류검색 목록 | `…/getSearchGroupAreaList.do` | 생활법령(헤더) | `txtQuery`(필수) |
+
+상세기능 경로는 기본값으로 들어 있고, 기관이 경로를 바꾸면 `OPENAPI_OPERATIONS`(JSON, 키 `kcps_survey`·`kececp_stats`·
+`youth_mental`·`youth_goal`·`youth_center`·`copyright_text_list`·`law_search`)로 덮어쓸 수 있습니다. `null` 을 넣으면 그 API 는
+`503 OP_NOT_CONFIGURED` 로 막힙니다.
+
+**결과코드 해석.** 같은 코드라도 기관마다 뜻이 달라(공공데이터포털 표준 `03`=데이터 없음, 국가법령정보 GW `02`·`03`=인증실패,
+육아정책연구소 `100`·`101`=접근금지·인증실패, KOSIS `10`·`11`=인증키 누락·기간만료) 코드와 메시지를 함께 읽어 아래로 나눕니다.
+
+| 오류 코드 | 뜻 | 「연동 상태」 표시 |
+|---|---|---|
+| `UPSTREAM_AUTH` | 인증키 오류·활용신청 미승인(HTTP 401·403 포함) | × 문제 있음 |
+| `UPSTREAM_PARAM` | 인증은 통과, 요청변수 부족(HTTP 400 포함) | ○ 인증 통과 |
+| `UPSTREAM_QUOTA` | 호출 한도 초과(HTTP 429, 게이트웨이 22·23, KOSIS 31·40~42) | △ 확인 필요 |
+| `UPSTREAM_FORMAT` | JSON·XML 대신 웹페이지(HTML) 등 | × |
+| `UPSTREAM_HTTP`·`UPSTREAM_ERROR`·`UPSTREAM_TIMEOUT`·`UPSTREAM_FAILED` | 주소·기관 서버·네트워크(프록시 차단, 연결 실패, TLS) | × |
+| 데이터 없음(`NODATA`, KOSIS `30`) | 오류 아님 → 0건 | ○ |
 
 ## 8. 연동 상태 점검
 
@@ -132,14 +149,18 @@ ID 형식(경로에서 정규식 검사): 문구 `^Q\d{3,5}$`, 추천 `^rec_[a-f
 |---|---|---|
 | FastAPI | 응답 자체 + 추천할 수 있는 문장 수·엔진 | 문장 0개면 `error` |
 | MySQL | 시작할 때 고른 저장소 + 지금 `SELECT 1` | 메모리 저장소로 떨어졌으면 `error`, `USE_MYSQL=false` 면 `off` |
-| Redis | 그림 세션 저장소 + 지금 `PING` | Redis 가 FastAPI 보다 늦게 켜졌으면 `warn`(FastAPI 재시작 안내) |
-| Celery | 시작할 때 고른 실행기 + 지금 브로커 `PING`·워커 `ping` | 워커가 FastAPI 보다 늦게 켜졌으면 `warn`, 워커가 없으면 `error`(실행 명령 안내) |
-| Open API 키 4개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출 | 일부만 `UPSTREAM_AUTH` 면 `warn`("키는 맞고 활용신청 확인"), 키가 비었으면 `off` |
+| Redis | 그림 세션 저장소 + 스레드에서 동기 `PING`(3초) | 꺼짐·이름 못 찾음·비밀번호 오류·시간 초과를 구분해 고치는 방법 안내 |
+| Celery | 워커와 같은 브로커 설정으로 `PING` + 새 연결로 워커 `ping` | 워커가 응답하면 **FastAPI 재시작 없이 Celery 로 전환**, 없으면 `error`(OS 에 맞는 워커 실행 명령) |
+| MCP 서버 | ① `AIDEUL_MCP_API_KEY`(또는 `AIDUL_MCP_API_KEY`)가 `API_KEYS` 에 있는지 ② stdio 로 잠깐 실행해 `tools/list`(11개) + `openapi_sources` 호출로 MCP → FastAPI 왕복 ③ HTTP 모드(`127.0.0.1:8765/mcp`)가 켜져 있으면 `tools/list` | 키 불일치·실행 실패는 `error`, HTTP 모드가 꺼져 있으면 그 줄만 `off` |
+| 웹크롤러 | `reports/crawler_status.json`(run_crawl·verify_sources 실행 기록) + MySQL `quote_candidates` 건수 + bs4·lxml·Selenium·크롬드라이버 준비 | 실행 전 `off`, Selenium 실패는 `error` |
+| Open API 키 4개 | 키 설정 여부 + 소스마다 **캐시 없이** 1건 호출 | 일부만 `UPSTREAM_AUTH` 면 `warn`, `UPSTREAM_PARAM` 은 인증 통과로 봄 |
 
 - `status`: `ok`(정상) · `warn`(확인 필요) · `error`(문제 있음) · `off`(사용 안 함·설정 전). `overall` 은 `error` > `warn` > `ok` 순으로 정합니다(`off` 는 문제로 세지 않음).
 - 문제가 있는 항목은 `hint` 에 고치는 방법을 한국어 문장으로 줍니다.
 - `probe_openapi=false` 면 Open API 를 부르지 않고 키 설정 여부만 봅니다.
 - 응답에는 키·비밀번호·접속 URL 을 넣지 않습니다. 오류 메시지 안의 키는 `***` 로 가립니다.
+- 구성 요소마다 `checks`(세부 점검 목록: label·status·summary)가 있어 화면에 작은 ○△×로 표시됩니다.
+- MCP stdio 실행 점검은 개발 환경에서만 합니다(`MCP_CHECK=true|false` 로 바꿀 수 있음, 시간 제한 `MCP_CHECK_TIMEOUT_S` 기본 25초).
 - 권한: 개발·테스트는 로그인한 모든 계정, 운영(`ENV=production`)은 서비스 API 키 또는 `OPS_USERNAMES` 에 적은 계정만(그 밖은 `403`).
 
 ```json

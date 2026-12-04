@@ -1,12 +1,13 @@
-"""「연동 상태」 점검 서비스.
+"""「연동 상태」 점검 서비스(Health Check).
 
-FastAPI 가 지금 실제로 쓰고 있는 구성 요소(MySQL·Redis·Celery)와 공공 Open API 인증키를
-한 번에 점검해, 사람이 읽을 수 있는 결과와 고치는 방법으로 돌려줍니다.
+FastAPI 가 지금 실제로 쓰고 있는 구성 요소(MySQL·Redis·Celery)와 MCP 서버, 웹크롤러(Selenium·BS4),
+공공 Open API 인증키를 한 번에 점검해, 사람이 읽을 수 있는 결과와 고치는 방법으로 돌려줍니다.
 
 원칙:
-    - 비밀값(키·비밀번호·접속 URL)은 결과에 넣지 않습니다. 키는 '설정됨/비어 있음'만 알려 줍니다.
+    - 비밀값(키·비밀번호·접속 URL 의 계정 부분)은 결과에 넣지 않습니다. 키는 '설정됨/비어 있음'만 알려 줍니다.
     - 항목마다 시간 제한을 둬서, 하나가 멈춰도 전체 점검은 끝납니다.
     - Open API 는 캐시를 건너뛰고 소스마다 1건만 실제로 호출합니다(지금 키가 통하는지가 목적).
+    - Redis·Celery 는 스레드에서 동기 PING(워커와 같은 방식)으로 확인해, 이벤트 루프가 바빠도 오판하지 않습니다.
 
 디자인 패턴:
     - 템플릿 메서드: ``_component`` 가 시간 제한·예외 처리를 맡고, 항목별 ``check_*`` 메서드는 판정만 합니다.
@@ -16,11 +17,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
+import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from app.core.errors import ServiceError
@@ -30,24 +36,33 @@ from app.schemas.integrations import (
     IntegrationReport,
     KeyCheck,
     SourceCheck,
+    SubCheck,
 )
+from app.services import infra_probe
 
 if TYPE_CHECKING:
     from app.services.container import Container
 
 logger = logging.getLogger(__name__)
 
-COMPONENT_TIMEOUT_S = 5.0
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+COMPONENT_TIMEOUT_S: dict[str, float] = {"fastapi": 5.0, "database": 5.0, "redis": 10.0, "celery": 15.0,
+                                         "crawler": 10.0}
 PROBE_CONCURRENCY = 8  # data.go.kr 초당 제한은 API(서비스)별이라 소스 여러 개를 동시에 불러도 됩니다.
-WORKER_CMD = "celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=solo"
+MCP_TOOL_COUNT = 11
 
-# 소스별 점검용 최소 호출 파라미터(1건만 요청해 할당량을 아낍니다). 없으면 DEFAULT_PROBE.
+# 소스별 점검용 최소 호출 파라미터(1건만 요청해 할당량을 아낍니다). 값은 각 기관 활용명세의 예시값입니다.
 PROBE_PARAMS: dict[str, dict[str, str]] = {
-    "kosis_list": {"vwCd": "MT_ZTITLE"},
-    "careernet": {"kind": "jobs"},
-    "easylaw_search": {"kind": "group", "numOfRows": "1"},
+    "kosis_list": {"vwCd": "MT_ZTITLE", "parentListId": "A"},
+    "kcps_survey": {"pageNo": "1", "numOfRows": "1"},  # srvyId 는 기관 코드표 값이 필요 → 요청변수 응답이면 인증 통과
+    "kececp_stats": {"stat": "height", "pageNo": "1", "numOfRows": "1"},
     "youth1388": {"page": "1", "perPage": "1"},
-    "law_search": {"query": "청소년보호법", "numOfRows": "1"},
+    "copyright_expired": {"pageNo": "1", "numOfRows": "1"},
+    "careernet": {"kind": "jobs"},
+    "law_search": {"target": "law", "query": "청소년보호법", "pageNo": "1", "numOfRows": "1"},
+    "easylaw_search": {"kind": "group", "pageNo": "1", "numOfRows": "1"},
+    "lifelaw_qna": {"txtQuery": "병역법", "pageNo": "1", "numOfRows": "1"},
+    "lifelaw_info": {"txtQuery": "캠핑", "pageNo": "1", "numOfRows": "1"},
 }
 DEFAULT_PROBE: dict[str, str] = {"pageNo": "1", "numOfRows": "1"}
 
@@ -56,27 +71,32 @@ KEY_NAMES: dict[str, str] = {
     "DATA_GO_KR_SERVICE_KEY": "공공데이터포털 인증키",
     "KOSIS_API_KEY": "KOSIS 국가통계포털 인증키",
     "CAREERNET_API_KEY": "커리어넷 인증키",
-    "EASYLAW_API_KEY": "생활법령 인증키",
+    "EASYLAW_API_KEY": "생활법령 공동활용 인증키",
 }
-PUBLIC_KEY_ENV = "EASYLAW_API_KEY"  # 키가 없어도 공개 호출되는 소스의 키
-
-# 호출하지 않은 것(설정 전) — 실패로 세지 않습니다.
+# 키별 인증 오류 해결 방법(발급처가 모두 다릅니다)
+KEY_AUTH_FIX: dict[str, str] = {
+    "DATA_GO_KR_SERVICE_KEY": ("공공데이터포털 마이페이지 → 개발계정에서 '일반 인증키(Decoding)'를 복사해 넣고, "
+                               "API마다 활용신청이 승인됐는지 확인하세요. 승인 직후엔 반영까지 시간이 걸릴 수 있어요."),
+    "KOSIS_API_KEY": "KOSIS 공유서비스 → 활용신청 → 신청현황에 보이는 인증키를 끝의 '=' 까지 그대로 넣으세요.",
+    "CAREERNET_API_KEY": "커리어넷 OPEN API 인증키 발급(담당자 승인)이 끝났는지, 키를 그대로 넣었는지 확인하세요.",
+    "EASYLAW_API_KEY": ("생활법령 공동활용센터(open.easylaw.go.kr)에서 발급받은 서비스키인지 확인하세요. "
+                        "공공데이터포털 키와는 다른 키예요."),
+}
 OFF_CODES = {"OP_NOT_CONFIGURED", "API_KEY_MISSING"}
 # 실패 원인별 고치는 방법(앞에 있을수록 먼저 안내)
 FIX_BY_CODE: list[tuple[str, str]] = [
-    ("UPSTREAM_AUTH", ("키 값이 틀렸거나 이 API의 활용신청이 승인되지 않았어요. 키(Decoding 키 권장)를 다시 복사해 "
-                       ".env 에 넣고 FastAPI를 다시 시작하세요. 승인 직후엔 반영까지 시간이 걸릴 수 있어요.")),
-    ("UPSTREAM_HTTP", "HTTP 401·403이면 키나 권한 문제, 404면 주소 문제, 500번대면 기관 서버 장애예요."),
+    ("UPSTREAM_HTTP", "HTTP 404면 호출 주소(상세기능 경로), 500번대면 기관 서버 장애예요."),
+    ("UPSTREAM_FORMAT", "기관이 JSON·XML 대신 웹페이지를 보냈어요. 호출 주소나 인증키를 확인하세요."),
     ("UPSTREAM_TIMEOUT", "이 PC에서 기관 서버에 연결되는지 확인하세요. 회사·학교 망이면 방화벽이나 프록시가 막고 있을 수 있어요."),
     ("UPSTREAM_FAILED", "이 PC의 인터넷 연결과 방화벽·프록시 설정을 확인하세요."),
-    ("UPSTREAM_ERROR", "기관 서버가 오류 코드를 돌려줬어요. 메시지의 코드를 확인하고 잠시 뒤 다시 점검하세요."),
+    ("UPSTREAM_ERROR", "기관 서버가 오류를 돌려줬어요. 메시지의 코드를 확인하고 잠시 뒤 다시 점검하세요."),
 ]
 AUTH_PARTIAL_FIX = ("키는 맞아요. 실패한 API는 공공데이터포털 마이페이지에서 활용신청이 승인됐는지 확인하세요. "
                     "data.go.kr 키는 API마다 따로 신청해야 해요.")
-OPERATIONS_FIX = "경로 설정 전인 API는 활용신청 후 '활용명세'의 상세기능 경로를 .env 의 OPENAPI_OPERATIONS 에 넣으면 호출돼요."
+OPERATIONS_FIX = "경로 설정 전인 API는 활용명세의 상세기능 경로를 .env 의 OPENAPI_OPERATIONS 에 넣으면 호출돼요."
+CRAWL_FIXTURE_CMD = "python -m crawler.run_crawl --fixtures tests/fixtures/crawler --out data/candidates_fixture"
 
-
-ComponentId = Literal["fastapi", "database", "redis", "celery"]
+ComponentId = Literal["fastapi", "database", "redis", "celery", "mcp", "crawler"]
 
 
 @dataclass
@@ -88,11 +108,33 @@ class Verdict:
     hint: str | None = None
     facts: dict[str, Any] = field(default_factory=dict)
     latency_ms: float | None = None
+    checks: list[SubCheck] = field(default_factory=list)
 
 
 def _ms(started: float) -> float:
     """perf_counter 기준 경과 시간(ms, 소수 첫째 자리)."""
     return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _local_time(iso: str | None) -> str:
+    """ISO 시각을 이 PC 시간대의 'MM-DD HH:MM' 로."""
+    if not iso:
+        return "시각 모름"
+    try:
+        stamp = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone().strftime("%m-%d %H:%M")
+    except ValueError:
+        return str(iso)[:16]
+
+
+def _worst(statuses: list[CheckStatus]) -> CheckStatus:
+    """세부 결과 중 가장 나쁜 상태(off 는 무시, 모두 off 면 off)."""
+    for level in ("error", "warn", "ok"):
+        if level in statuses:
+            return level  # type: ignore[return-value]
+    return "off"
 
 
 class IntegrationChecker:
@@ -103,7 +145,7 @@ class IntegrationChecker:
         self.settings = container.settings
 
     async def run(self, probe_openapi: bool = True) -> IntegrationReport:
-        """전체 점검을 동시에 실행합니다.
+        """전체 점검을 실행합니다.
 
         Args:
             probe_openapi: True 면 Open API 를 소스마다 1건씩 실제로 호출합니다.
@@ -114,18 +156,20 @@ class IntegrationChecker:
         started = time.perf_counter()
         overall: Literal["ok", "warn", "error"] = "error"
         try:
-            # 빠른 점검을 먼저 끝내야 응답 시간(ms)이 Open API 호출 준비에 섞여 부풀지 않습니다.
+            # 빠른 점검을 먼저 끝내야 응답 시간(ms)이 다른 점검 준비에 섞여 부풀지 않습니다.
             quick = await asyncio.gather(
                 self._component("fastapi", "FastAPI 웹서버", self.check_fastapi),
                 self._component("database", "MySQL 데이터베이스", self.check_database),
                 self._component("redis", "Redis 세션 저장소", self.check_redis),
             )
-            # Celery 워커 PING 은 1초 동안 응답을 모으므로 Open API 호출과 동시에 돌립니다.
-            celery, keys = await asyncio.gather(
+            # 오래 걸리는 점검(워커 PING 1.5초, MCP 서버 실행, Open API 호출)은 동시에 돌립니다.
+            celery, mcp, crawler, keys = await asyncio.gather(
                 self._component("celery", "Celery 작업 워커", self.check_celery),
+                self._component("mcp", "MCP 서버", self.check_mcp),
+                self._component("crawler", "웹크롤러(Selenium·BS4)", self.check_crawler),
                 self.check_openapi(probe_openapi),
             )
-            components = [*quick, celery]
+            components = [*quick, celery, mcp, crawler]
             counts = Counter({"ok": 0, "warn": 0, "error": 0, "off": 0})
             counts.update([c.status for c in components] + [k.status for k in keys])
             overall = "error" if counts["error"] else "warn" if counts["warn"] else "ok"
@@ -137,17 +181,18 @@ class IntegrationChecker:
 
     async def _component(self, cid: ComponentId, name: str, check: Callable[[], Awaitable[Verdict]]) -> ComponentCheck:
         """템플릿 메서드: 시간 제한·예외를 처리하고 판정을 응답 모델로 바꿉니다."""
+        limit = self.settings.mcp_check_timeout_s + 10 if cid == "mcp" else COMPONENT_TIMEOUT_S.get(cid, 5.0)
         try:
-            verdict = await asyncio.wait_for(check(), timeout=COMPONENT_TIMEOUT_S)
+            verdict = await asyncio.wait_for(check(), timeout=limit)
         except asyncio.TimeoutError:
-            verdict = Verdict("error", f"{COMPONENT_TIMEOUT_S:.0f}초 안에 응답이 없어요.", "해당 서버가 멈춰 있지 않은지 확인하세요.")
+            verdict = Verdict("error", f"{limit:.0f}초 안에 점검이 끝나지 않았어요.", "해당 서버가 멈춰 있지 않은지 확인하세요.")
         except Exception:
             logger.exception("연동 점검 실패 component=%s", cid)
             verdict = Verdict("error", "점검하다가 오류가 났어요.", "FastAPI 터미널 로그에서 '연동 점검 실패'를 찾아보세요.")
         return ComponentCheck(id=cid, name=name, status=verdict.status, summary=verdict.summary, hint=verdict.hint,
-                              latency_ms=verdict.latency_ms, facts=verdict.facts)
+                              latency_ms=verdict.latency_ms, facts=verdict.facts, checks=verdict.checks)
 
-    # ── 구성 요소 ────────────────────────────────────────────────
+    # ── FastAPI·MySQL ───────────────────────────────────────────
     async def check_fastapi(self) -> Verdict:
         """FastAPI 자체: 이 응답이 왔다는 것 자체가 연결 성공. 추천에 필요한 문장 인덱스를 함께 봅니다."""
         quotes = self.c.quotes
@@ -180,84 +225,338 @@ class IntegrationChecker:
                        "MySQL을 켜고 .env 의 MYSQL_HOST·MYSQL_PORT·MYSQL_USER·MYSQL_PASSWORD·MYSQL_DATABASE 를 "
                        "확인한 뒤 FastAPI를 다시 시작하세요.", facts)
 
+    # ── Redis ────────────────────────────────────────────────────
+    async def ping_redis(self, url: str | None) -> infra_probe.PingResult:
+        """스레드에서 동기 PING(테스트에서 바꿔 끼울 수 있게 메서드로 둡니다)."""
+        return await asyncio.to_thread(infra_probe.redis_ping, url)
+
+    @staticmethod
+    def _redis_fix(ping: infra_probe.PingResult, env_name: str) -> str:
+        """PING 실패 종류별 고치는 방법."""
+        if ping.kind == "refused":
+            return ("Redis 를 켜세요: Ubuntu 터미널에서 docker start aidul-redis "
+                    "(처음이면 docker run -d --name aidul-redis -p 6379:6379 redis:7).")
+        if ping.kind == "dns":
+            return f".env 의 {env_name} 호스트를 127.0.0.1 로 바꾸세요(redis 같은 Docker 내부 이름은 Windows에서 안 보여요)."
+        if ping.kind == "auth":
+            return f".env 의 {env_name} 에 비밀번호를 넣거나(redis://:비밀번호@127.0.0.1:6379/0) Redis 설정과 맞추세요."
+        if ping.kind == "timeout":
+            return "Docker Desktop 이 켜져 있는지, 방화벽이 6379 포트를 막지 않는지 확인하세요."
+        return f".env 의 {env_name} 형식(redis://127.0.0.1:6379/0)을 확인하세요."
+
     async def check_redis(self) -> Verdict:
         """Redis: 그림 놀이 세션 저장소가 Redis 인지, 지금 PING 이 되는지."""
         sessions, s = self.c.sessions, self.settings
-        facts = {"backend": sessions.backend}
+        facts: dict[str, Any] = {"backend": sessions.backend}
         if sessions.backend == "redis":
             started = time.perf_counter()
             if await sessions.ping():
                 return Verdict("ok", "Redis가 응답해요. 그림 놀이 세션을 Redis에 잠시 보관해요.", None, facts, _ms(started))
-            return Verdict("error", "FastAPI가 켜질 때는 연결됐지만 지금은 Redis가 응답하지 않아요. 그림 놀이가 실패할 수 있어요.",
-                           "Redis(또는 Redis Docker 컨테이너)가 켜져 있는지 확인하세요.", facts, _ms(started))
+            ping = await self.ping_redis(s.redis_url)
+            return Verdict("error", f"FastAPI가 켜질 때는 연결됐지만 지금은 Redis가 응답하지 않아요({ping.reason})",
+                           self._redis_fix(ping, "REDIS_URL"), {**facts, "target": ping.target})
         if not s.redis_url or s.env == "test":
             return Verdict("off", "REDIS_URL 이 비어 있어 그림 놀이 세션을 FastAPI 메모리에 보관해요.",
                            "Redis를 쓰려면 .env 에 REDIS_URL=redis://127.0.0.1:6379/0 을 넣고 FastAPI를 다시 시작하세요.", facts)
-        if await self.ping_redis_url(s.redis_url):
+        ping = await self.ping_redis(s.redis_url)
+        facts["target"] = ping.target
+        if ping.ok:
             return Verdict("warn", "지금은 Redis가 켜져 있지만, FastAPI가 Redis보다 먼저 켜져서 세션을 메모리에 보관하고 있어요.",
-                           "FastAPI만 다시 시작하면 Redis를 써요.", facts)
-        return Verdict("error", "REDIS_URL 의 Redis에 연결할 수 없어 그림 놀이 세션을 메모리에 보관하고 있어요.",
-                       "Redis를 켠 뒤(예: docker start redis) FastAPI를 다시 시작하세요.", facts)
+                           "FastAPI만 다시 시작하면 Redis를 써요.", facts, ping.latency_ms)
+        return Verdict("error", f"REDIS_URL({ping.target})에 연결할 수 없어 세션을 메모리에 보관하고 있어요. {ping.reason}",
+                       self._redis_fix(ping, "REDIS_URL"), facts)
+
+    # ── Celery ───────────────────────────────────────────────────
+    async def celery_probe(self) -> infra_probe.CeleryProbe:
+        """스레드에서 브로커 PING + 워커 PING(테스트에서 바꿔 끼울 수 있게 메서드로 둡니다)."""
+        return await asyncio.to_thread(infra_probe.celery_probe)
 
     async def check_celery(self) -> Verdict:
-        """Celery: 시작할 때 고른 실행기 + 지금 브로커·워커가 응답하는지."""
-        s, runner = self.settings, self.c.jobs.name
-        facts: dict[str, Any] = {"runner": runner}
+        """Celery: 워커가 보는 것과 같은 브로커로 PING 하고, 워커 수에 따라 실행기를 바로 전환합니다."""
+        s, jobs = self.settings, self.c.jobs
+        cmd = infra_probe.worker_command()
+        facts: dict[str, Any] = {"runner": jobs.name, "worker_command": cmd}
         if s.job_runner == "background":
             return Verdict("off", "JOB_RUNNER=background 라 카드 이미지 작업을 FastAPI 안에서 처리해요.",
-                           "Celery를 쓰려면 .env 에서 JOB_RUNNER=auto 로 바꾸고 워커 → FastAPI 순서로 켜세요.", facts)
+                           "Celery를 쓰려면 .env 에서 JOB_RUNNER=auto 로 바꾸고 FastAPI를 다시 시작하세요.", facts)
         if not (s.job_runner == "celery" or s.celery_broker_url):
             return Verdict("off", "CELERY_BROKER_URL 이 비어 있어 카드 이미지 작업을 FastAPI 안에서 처리해요.",
-                           "Celery를 쓰려면 .env 에 CELERY_BROKER_URL 을 넣고 워커 → FastAPI 순서로 켜세요.", facts)
-        broker = s.celery_broker_url or s.redis_url or "redis://127.0.0.1:6379/0"
-        if not await self.ping_redis_url(broker):
-            return Verdict("error", "Celery 브로커(Redis)에 연결할 수 없어요.",
-                           "Redis가 켜져 있는지, .env 의 CELERY_BROKER_URL 이 맞는지 확인하세요.", facts)
-        workers = await self.celery_worker_count()
-        facts["workers"] = workers
-        if runner == "celery":
-            if workers:
-                return Verdict("ok", f"워커 {workers}개가 응답해요. 카드 이미지 작업을 워커가 처리해요.", None, facts)
-            return Verdict("error", "FastAPI가 켜질 때는 워커가 있었지만 지금은 응답이 없어요. 카드 이미지 작업이 대기열에 쌓여요.",
-                           f"backend 폴더에서 워커를 다시 켜세요: {WORKER_CMD}", facts)
-        if self.c.store.backend != "mysql":
-            return Verdict("warn", "Celery는 MySQL 저장소일 때만 써요. 지금은 MySQL이 연결되지 않아 FastAPI 안에서 처리해요.",
-                           "MySQL을 먼저 연결한 뒤 FastAPI를 다시 시작하세요.", facts)
+                           "Celery를 쓰려면 .env 에 CELERY_BROKER_URL=redis://127.0.0.1:6379/1 을 넣고 FastAPI를 다시 시작하세요.",
+                           facts)
+        probe = await self.celery_probe()
+        broker = probe.broker
+        checks: list[SubCheck] = []
+        facts["broker"] = probe.broker_url_target
+        if broker is not None and not broker.ok:
+            checks.append(SubCheck(label=f"브로커 Redis {probe.broker_url_target}", status="error", summary=broker.reason))
+            checks.append(SubCheck(label="워커", status="off", summary="브로커에 연결되지 않아 확인하지 못했어요."))
+            if hasattr(jobs, "observe_workers"):
+                jobs.observe_workers(0)
+            return Verdict("error", f"Celery 브로커(Redis {probe.broker_url_target})에 연결할 수 없어요. {broker.reason}",
+                           self._redis_fix(broker, "CELERY_BROKER_URL"), facts, checks=checks)
+        if broker is not None:
+            ipv4 = " localhost 대신 127.0.0.1 로만 연결돼요." if broker.via_ipv4 else ""
+            checks.append(SubCheck(label=f"브로커 Redis {probe.broker_url_target}",
+                                   status="warn" if broker.via_ipv4 else "ok",
+                                   summary=f"응답 {broker.latency_ms:.0f}ms.{ipv4}" if broker.latency_ms is not None
+                                   else f"응답해요.{ipv4}"))
+        workers = probe.workers
+        facts["workers"] = len(workers)
+        switched = jobs.observe_workers(len(workers)) if hasattr(jobs, "observe_workers") else False
+        facts["runner"] = jobs.name
         if workers:
-            return Verdict("warn", f"워커 {workers}개는 켜져 있지만, FastAPI가 워커보다 먼저 켜져서 FastAPI 안에서 처리하고 있어요.",
-                           "FastAPI만 다시 시작하세요(워커 → FastAPI 순서).", facts)
-        return Verdict("error", "Celery 워커가 응답하지 않아 카드 이미지 작업을 FastAPI 안에서 처리하고 있어요.",
-                       f"backend 폴더에서 워커를 켠 뒤 FastAPI를 다시 시작하세요: {WORKER_CMD}", facts)
+            names = ", ".join(workers[:3]) + (" 외" if len(workers) > 3 else "")
+            checks.append(SubCheck(label="워커", status="ok", summary=f"{len(workers)}개 응답 ({names})"))
+        else:
+            reason = probe.worker_error or "1.5초 동안 응답한 워커가 없어요."
+            checks.append(SubCheck(label="워커", status="error", summary=reason))
+        if self.c.store.backend != "mysql":
+            checks.append(SubCheck(label="작업 실행기", status="warn", summary="MySQL 이 없어 FastAPI 안에서 처리해요."))
+            return Verdict("warn", "Celery는 MySQL 저장소일 때만 써요. 지금은 MySQL이 연결되지 않아 FastAPI 안에서 처리해요.",
+                           "MySQL을 먼저 연결한 뒤 FastAPI를 다시 시작하세요.", facts, checks=checks)
+        if not hasattr(jobs, "observe_workers") and workers:
+            checks.append(SubCheck(label="작업 실행기", status="warn", summary="FastAPI 안(BackgroundTasks)"))
+            return Verdict("warn", f"워커 {len(workers)}개는 켜져 있지만 FastAPI 안에서 처리하고 있어요.",
+                           "FastAPI를 다시 시작하세요.", facts, checks=checks)
+        if workers:
+            note = " 방금 Celery로 전환했어요." if switched else ""
+            checks.append(SubCheck(label="작업 실행기", status="ok", summary="Celery 워커"))
+            hint = ("Windows 는 localhost 를 IPv6(::1)로 먼저 찾아 느려질 수 있어요. .env 의 CELERY_BROKER_URL 을 "
+                    "127.0.0.1 로 바꾸세요." if broker is not None and broker.via_ipv4 else None)
+            return Verdict("warn" if hint else "ok",
+                           f"워커 {len(workers)}개가 응답해요. 카드 이미지 작업을 워커가 처리해요.{note}", hint, facts,
+                           checks=checks)
+        checks.append(SubCheck(label="작업 실행기", status="warn", summary="워커가 없어 FastAPI 안에서 처리 중"))
+        return Verdict("error", "브로커는 연결되지만 Celery 워커가 응답하지 않아요. 지금은 카드 이미지 작업을 FastAPI 안에서 처리해요.",
+                       f"backend 폴더에서 워커를 켜세요(켜지면 FastAPI 재시작 없이 자동 전환): {cmd}", facts, checks=checks)
 
-    async def ping_redis_url(self, url: str) -> bool:
-        """주어진 Redis URL 에 PING(1초 제한). URL·비밀번호는 로그에 남기지 않습니다."""
-        if not url.startswith(("redis://", "rediss://", "unix://")):
-            return False
-        import redis.asyncio as aioredis
-        from redis.exceptions import RedisError
+    # ── MCP 서버 ─────────────────────────────────────────────────
+    async def mcp_stdio_check(self, mcp_settings: Any) -> dict[str, Any]:
+        """``python -m app.mcp_server.server`` 를 stdio 로 잠깐 띄워 initialize → tools/list → openapi_sources 호출.
+
+        openapi_sources 도구는 MCP 서버가 FastAPI 를 서비스 키로 부르므로 'MCP → FastAPI' 왕복까지 확인됩니다.
+        """
+        from mcp import ClientSession
+        from mcp.client.stdio import StdioServerParameters, stdio_client
+
+        params = StdioServerParameters(
+            command=sys.executable, args=["-m", "app.mcp_server.server", "--transport", "stdio"], cwd=str(BACKEND_DIR),
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})
+        out: dict[str, Any] = {"ok": False, "tools": 0, "backend_ok": False, "error": "", "kind": ""}
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as errlog:
+
+            async def _session() -> None:
+                async with stdio_client(params, errlog=errlog) as (read, write), ClientSession(read, write) as session:
+                    await session.initialize()
+                    out["tools"] = len((await session.list_tools()).tools)
+                    out["ok"] = True
+                    result = await session.call_tool("openapi_sources", {})
+                    text = " ".join(getattr(part, "text", "") for part in result.content)
+                    if getattr(result, "is_error", getattr(result, "isError", False)):
+                        found = re.search(r"\[(\w+)\]", text)
+                        code = found.group(1) if found else ""
+                        out["kind"] = ("auth" if "API 키" in text or code in {"HTTP_401", "HTTP_403", "UNAUTHORIZED",
+                                                                               "FORBIDDEN", "AUTH_REQUIRED"}
+                                       else "unreachable" if code == "BACKEND_UNAVAILABLE" else "error")
+                        out["error"] = re.sub(r"^.*?\[", "[", text)[:160]
+                    else:
+                        out["backend_ok"] = True
+
+            try:
+                await asyncio.wait_for(_session(), timeout=self.settings.mcp_check_timeout_s)
+            except asyncio.TimeoutError:
+                out.update(kind="timeout", error=f"{self.settings.mcp_check_timeout_s:.0f}초 안에 응답이 없어요.")
+            except Exception as exc:  # noqa: BLE001 — 실행 실패 원인은 MCP 서버 stderr 마지막 줄로 알려 줍니다
+                out.update(kind="spawn", error=type(exc).__name__)
+            errlog.seek(0)
+            lines = [ln.strip() for ln in errlog.read().splitlines() if ln.strip()]
+            tail = next((ln for ln in reversed(lines) if "Error" in ln or "error" in ln), lines[-1] if lines else "")
+            if not out["ok"] and tail:
+                out["error"] = f"{out['error']} — {tail[-140:]}".strip(" —")
+        return out
+
+    async def mcp_http_check(self, mcp_settings: Any) -> dict[str, Any]:
+        """streamable-http 모드 서버(기본 127.0.0.1:8765/mcp)가 켜져 있으면 initialize → tools/list."""
+        out: dict[str, Any] = {"running": False, "ok": False, "tools": 0, "error": "", "url": mcp_settings.http_url}
+        host = mcp_settings.host if mcp_settings.host not in {"0.0.0.0", "::", ""} else "127.0.0.1"  # nosec B104
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, mcp_settings.port), timeout=1.5)
+            writer.close()
+            out["running"] = True
+        except (OSError, asyncio.TimeoutError):
+            return out
+        from mcp import ClientSession
+        from mcp.client.streamable_http import (
+            create_mcp_http_client,
+            streamable_http_client,
+        )
+
+        tokens = mcp_settings.token_list()
+        headers = {"Authorization": f"Bearer {tokens[0]}"} if tokens else None
+
+        async def _session() -> None:
+            async with create_mcp_http_client(headers=headers) as http_client, \
+                    streamable_http_client(mcp_settings.http_url, http_client=http_client) as streams, \
+                    ClientSession(streams[0], streams[1]) as session:
+                await session.initialize()
+                out["tools"] = len((await session.list_tools()).tools)
+                out["ok"] = True
 
         try:
-            client = aioredis.from_url(url, socket_connect_timeout=1, socket_timeout=1)
-        except ValueError:
-            logger.info("Redis URL 형식 오류(연동 점검)")
-            return False
-        try:
-            return bool(await client.ping())
-        except (RedisError, OSError, asyncio.TimeoutError):
-            logger.info("Redis PING 실패(연동 점검)")
-            return False
-        finally:
-            await client.aclose()
+            await asyncio.wait_for(_session(), timeout=10)
+        except asyncio.TimeoutError:
+            out["error"] = "10초 안에 응답이 없어요."
+        except Exception as exc:  # noqa: BLE001 — anyio ExceptionGroup 포함
+            text = repr(exc)
+            out["error"] = ("Bearer 토큰이 맞지 않아요(401)." if "401" in text else
+                            "이 주소에 MCP 서버가 아닌 다른 프로그램이 떠 있어요." if "404" in text else
+                            f"{type(exc).__name__}")
+        return out
 
-    async def celery_worker_count(self) -> int:
-        """Celery 워커 PING(1초 동안 응답 수집). 블로킹 호출이라 스레드에서 실행합니다."""
+    async def check_mcp(self) -> Verdict:
+        """MCP 서버: ①FastAPI 를 부를 서비스 키 ②stdio 실행 점검 ③HTTP 모드 서버 응답."""
+        from app.mcp_server.config import MCPSettings, env_source
 
-        def _ping() -> int:
-            from app.tasks.celery_app import celery_app
+        ms = MCPSettings()
+        key = ms.api_key.get_secret_value()
+        key_name = env_source("api_key") or "AIDEUL_MCP_API_KEY"
+        facts: dict[str, Any] = {"api_base_url": ms.api_base_url, "key_env": key_name, "http_url": ms.http_url}
+        checks: list[SubCheck] = []
+        key_ok = bool(key) and key in self.settings.api_keys_set
+        checks.append(SubCheck(label=f"서비스 키 {key_name}", status="ok" if key_ok else "error",
+                               summary="FastAPI 의 API_KEYS 에 있는 키예요." if key_ok else
+                               ("비어 있어요." if not key else "FastAPI 의 API_KEYS 에 없는 값이에요.")))
+        stdio: dict[str, Any] | None = None
+        if self.settings.mcp_check_enabled:
+            stdio = await self.mcp_stdio_check(ms)
+            if stdio["ok"] and stdio["backend_ok"]:
+                checks.append(SubCheck(label="stdio 실행 점검", status="ok",
+                                       summary=f"도구 {stdio['tools']}개, FastAPI 왕복 성공"))
+            elif stdio["ok"]:
+                checks.append(SubCheck(label="stdio 실행 점검", status="error",
+                                       summary=f"도구 {stdio['tools']}개는 보이지만 FastAPI 호출 실패: {stdio['error']}"))
+            else:
+                checks.append(SubCheck(label="stdio 실행 점검", status="error", summary=f"실행 실패: {stdio['error']}"))
+        else:
+            checks.append(SubCheck(label="stdio 실행 점검", status="off",
+                                   summary="개발 환경에서만 해요(MCP_CHECK=true 로 켤 수 있어요)."))
+        http = await self.mcp_http_check(ms)
+        if not http["running"]:
+            checks.append(SubCheck(label=f"HTTP 모드 {ms.http_url}", status="off",
+                                   summary="켜져 있지 않아요(Claude Desktop 은 stdio 라 없어도 돼요)."))
+        elif http["ok"]:
+            checks.append(SubCheck(label=f"HTTP 모드 {ms.http_url}", status="ok", summary=f"도구 {http['tools']}개 응답"))
+        else:
+            checks.append(SubCheck(label=f"HTTP 모드 {ms.http_url}", status="error", summary=http["error"]))
+        facts.update(stdio_tools=(stdio or {}).get("tools"), http_running=http["running"], http_tools=http["tools"])
 
-            return len(celery_app.control.ping(timeout=1.0) or [])
+        status = _worst([c.status for c in checks])
+        if not key_ok:
+            return Verdict("error", f"MCP 서버가 FastAPI 를 부를 때 쓰는 키({key_name})가 "
+                                    f"{'비어 있어요' if not key else 'API_KEYS 에 없어요'}. MCP 도구가 모두 실패해요.",
+                           f"backend/.env 에서 {key_name} 값을 API_KEYS 의 값 중 하나와 똑같이 맞추세요.", facts, checks=checks)
+        if stdio and not stdio["backend_ok"]:
+            fix = (f"{key_name} 를 API_KEYS 값과 같게 맞추세요." if stdio["kind"] == "auth" else
+                   f"MCP 서버가 FastAPI({ms.api_base_url})에 연결하지 못했어요. AIDEUL_MCP_API_BASE_URL 을 확인하세요."
+                   if stdio["kind"] == "unreachable" else
+                   "backend 폴더에서 python -m app.mcp_server.server 를 직접 실행해 오류 메시지를 확인하세요.")
+            return Verdict("error", "MCP 서버 실행 점검에 실패했어요.", fix, facts, checks=checks)
+        if status == "error":
+            return Verdict("error", "HTTP 모드 MCP 서버가 응답하지 않아요.",
+                           "AIDEUL_MCP_ACCESS_TOKENS 의 첫 토큰으로 접속해요. 서버와 같은 .env 를 쓰는지 확인하세요.", facts,
+                           checks=checks)
+        if stdio and http["ok"]:
+            summary = f"stdio·HTTP 모드 모두 정상이에요. 도구 {stdio['tools']}개, MCP → FastAPI 왕복 성공."
+        elif stdio:
+            summary = f"stdio 실행 점검 통과: 도구 {stdio['tools']}개, MCP → FastAPI 왕복 성공."
+        elif http["ok"]:
+            summary = f"HTTP 모드 서버가 응답해요. 도구 {http['tools']}개."
+        else:
+            return Verdict("off", "점검할 MCP 서버가 없어요(stdio 점검 꺼짐, HTTP 모드 꺼짐).",
+                           "python -m app.mcp_server.server --transport streamable-http --port 8765 로 켜면 점검돼요.",
+                           facts, checks=checks)
+        return Verdict(status, summary, None, facts, checks=checks)
 
-        return await asyncio.wait_for(asyncio.to_thread(_ping), timeout=4.0)
+    # ── 웹크롤러 ─────────────────────────────────────────────────
+    async def check_crawler(self) -> Verdict:
+        """웹크롤러: 실행 기록(reports/crawler_status.json) + MySQL 저장 건수 + Selenium·BS4 준비 상태."""
+        env = await asyncio.to_thread(infra_probe.crawler_environment)
+        if not env["crawler_package"]:
+            return Verdict("off", "이 서버에는 수집기(crawler 폴더)가 없어요. 수집은 개발 PC에서 실행해요.", None, env)
+        from crawler.status import read_status, status_path
+
+        record = await asyncio.to_thread(read_status)
+        db = await self.c.store.arun("candidate_stats") if self.c.store.backend == "mysql" else None
+        checks: list[SubCheck] = []
+        libs_ok = bool(env["bs4"] and env["lxml"] and env["bs4_parse_ok"])
+        checks.append(SubCheck(label="BeautifulSoup4", status="ok" if libs_ok else "error",
+                               summary=f"bs4 {env['bs4']} · lxml {env['lxml']}" if libs_ok
+                               else "bs4·lxml 설치 또는 파싱 확인 실패(pip install beautifulsoup4 lxml)"))
+        run = record.get("run_crawl") or {}
+        sel = (run.get("fetchers") or {}).get("selenium") or {}
+        if not env["selenium"]:
+            checks.append(SubCheck(label="Selenium", status="error", summary="selenium 이 설치돼 있지 않아요."))
+        elif sel.get("failed"):
+            checks.append(SubCheck(label="Selenium", status="error", summary=f"마지막 실행 실패: {sel.get('error')}"))
+        elif sel.get("pages"):
+            checks.append(SubCheck(label="Selenium", status="ok",
+                                   summary=f"헤드리스 크롬으로 {sel['pages']}쪽 수집 · 드라이버 {env['driver']}"))
+        else:
+            chrome = f"크롬 {env['chrome']}" if env["chrome"] else "크롬을 찾지 못했어요"
+            checks.append(SubCheck(label="Selenium", status="ok" if env["chrome"] else "warn",
+                                   summary=f"selenium {env['selenium']} 준비됨 · {chrome} · 드라이버 {env['driver']}"))
+        if run:
+            by = run.get("by_status") or {}
+            parts = ", ".join(f"{k} {v}" for k, v in by.items()) or "0건"
+            src = run.get("sources") or {}
+            mode = "오프라인 재현" if run.get("mode") == "fixtures" else "실제 수집"
+            checks.append(SubCheck(label=f"수집 실행 run_crawl ({mode})",
+                                   status="ok" if run.get("ok") and src.get("ok", 0) else "error",
+                                   summary=(f"{_local_time(run.get('finished_at'))} · 후보 {run.get('candidates', 0)}건({parts}) "
+                                            f"· 소스 {src.get('ok', 0)}/{src.get('attempted', 0)} 성공")
+                                   if run.get("ok") else f"{_local_time(run.get('finished_at'))} 실패: {run.get('error')}"))
+        else:
+            checks.append(SubCheck(label="수집 실행 run_crawl", status="off", summary="아직 실행 기록이 없어요."))
+        verify = record.get("verify_sources") or {}
+        if verify:
+            summ = verify.get("summary") or {}
+            text = ", ".join(f"{k} {v}" for k, v in summ.items()) or "0건"
+            unreachable_all = bool(summ) and set(summ) == {"unreachable"}
+            checks.append(SubCheck(label="원문 대조 verify_sources",
+                                   status="error" if not verify.get("ok") else "warn" if unreachable_all else "ok",
+                                   summary=f"{_local_time(verify.get('finished_at'))} · {text}" if verify.get("ok")
+                                   else f"실패: {verify.get('error')}"))
+        else:
+            checks.append(SubCheck(label="원문 대조 verify_sources", status="off", summary="아직 실행 기록이 없어요."))
+        mysql_req = (run.get("mysql") or {}).get("requested")
+        if db is not None:
+            last = f", 마지막 {_local_time(db['last_at'])}" if db.get("last_at") else ""
+            err = (run.get("mysql") or {}).get("error")
+            checks.append(SubCheck(label="MySQL quote_candidates",
+                                   status="error" if err else "ok" if db["count"] else ("warn" if mysql_req else "off"),
+                                   summary=f"저장 실패: {err}" if err else f"{db['count']}건{last}"
+                                   + ("" if db["count"] or mysql_req else " (--mysql 로 실행하면 저장돼요)")))
+        else:
+            checks.append(SubCheck(label="MySQL quote_candidates", status="off", summary="MySQL 저장소가 아니에요."))
+
+        facts = {**env, "status_file": status_path().name, "last_run": run.get("finished_at")}
+        status = _worst([c.status for c in checks])
+        if not run:
+            if db and db["count"]:
+                return Verdict("ok", f"MySQL 에 수집 후보 {db['count']}건이 있어요. 이 PC의 실행 기록 파일은 아직 없어요.",
+                               None, facts, checks=checks)
+            return Verdict("off", "아직 수집기를 실행하지 않았어요. 실행하면 결과가 여기에 표시돼요.",
+                           f"backend 폴더에서 먼저 오프라인 재현으로 확인하세요: {CRAWL_FIXTURE_CMD}", facts, checks=checks)
+        if not run.get("ok"):
+            return Verdict("error", f"마지막 수집이 실패했어요: {run.get('error')}",
+                           "backend 폴더에서 같은 명령을 다시 실행해 터미널 오류를 확인하세요.", facts, checks=checks)
+        if sel.get("failed"):
+            return Verdict("error", "Selenium(헤드리스 크롬) 수집이 실패했어요.",
+                           "크롬과 같은 메이저 버전의 chromedriver 가 필요해요. CHROMEDRIVER_PATH 를 지정하거나 "
+                           "pip install chromedriver-py==<크롬 버전> 으로 맞추세요.", facts, checks=checks)
+        summary = (f"마지막 수집 {_local_time(run.get('finished_at'))}: 후보 {run.get('candidates', 0)}건, "
+                   f"Selenium {sel.get('pages', 0)}쪽·정적 {((run.get('fetchers') or {}).get('static') or {}).get('pages', 0)}쪽.")
+        return Verdict(status if status != "off" else "ok", summary, None, facts, checks=checks)
 
     # ── 공공 Open API ────────────────────────────────────────────
     def _key_configured(self, env: str) -> bool:
@@ -278,8 +577,7 @@ class IntegrationChecker:
                 async with gate:
                     return await self.probe_source(source)
 
-            targets = [src for env, srcs in groups.items()
-                       if self._key_configured(env) or env == PUBLIC_KEY_ENV for src in srcs]
+            targets = [src for env, srcs in groups.items() if self._key_configured(env) for src in srcs]
             for check in await asyncio.gather(*(_limited(src) for src in targets)):
                 results[check.source] = check
         return [self._key_verdict(env, sources, results, probe) for env, sources in groups.items() if sources]
@@ -294,12 +592,17 @@ class IntegrationChecker:
             result = await asyncio.wait_for(registry.fetch(source, params, use_cache=False),
                                             timeout=self.settings.openapi_timeout_s + 2)
             n = len(result.items)
-            summary = f"응답 {n}건을 받았어요." if n else "호출은 성공했지만 받은 데이터가 0건이에요."
+            summary = f"응답 {n}건을 받았어요." if n else "인증은 통과했고, 조건에 맞는 데이터는 0건이에요."
             return SourceCheck(source=source, title=title, status="ok", summary=summary, items=n, latency_ms=_ms(started))
         except ServiceError as exc:
-            status: CheckStatus = "off" if exc.code in OFF_CODES else "error"
-            # 화면이 '실패'를 따로 표시하므로 제목·'호출 실패 —' 머리말은 덜어 냅니다.
             message = exc.message.removeprefix(title).lstrip(": ").removeprefix("호출 실패 — ").strip() or exc.message
+            if exc.code == "UPSTREAM_PARAM":  # 게이트웨이가 기관까지 넘겼다 = 인증키·활용신청 통과
+                return SourceCheck(source=source, title=title, status="ok", code=exc.code, latency_ms=_ms(started),
+                                   summary=f"인증은 통과했어요. 데이터를 받으려면 요청변수가 더 필요해요: {message}")
+            if exc.code == "UPSTREAM_QUOTA":
+                return SourceCheck(source=source, title=title, status="warn", code=exc.code, latency_ms=_ms(started),
+                                   summary=f"키는 맞지만 호출 한도를 넘었어요: {message}")
+            status: CheckStatus = "off" if exc.code in OFF_CODES else "error"
             return SourceCheck(source=source, title=title, status=status, summary=message, code=exc.code,
                                latency_ms=None if status == "off" else _ms(started))
         except asyncio.TimeoutError:
@@ -316,34 +619,34 @@ class IntegrationChecker:
         name = KEY_NAMES.get(env, env)
         configured = self._key_configured(env)
         total = len(sources)
-        if not configured and env != PUBLIC_KEY_ENV:
+        if not configured:
             skipped = [SourceCheck(source=s, title=registry.clients[s].title, status="off", summary="키가 없어 호출하지 않았어요.")
                        for s in sources]
             return KeyCheck(env=env, name=name, configured=False, status="off",
                             summary=f"키가 비어 있어요. 이 키를 쓰는 Open API {total}개를 부를 수 없어요.",
                             hint=f"backend/.env 에 {env} 값을 넣고 FastAPI를 다시 시작하세요.", sources=skipped)
-        public_note = "키 없이 공개 주소로 호출해요. " if not configured else ""
         if not probed:
-            return KeyCheck(env=env, name=name, configured=configured, status="ok" if configured else "off",
-                            summary=public_note + "키가 설정돼 있어요. 실제 호출은 하지 않았어요." if configured
-                            else public_note + "실제 호출은 하지 않았어요.")
+            return KeyCheck(env=env, name=name, configured=True, status="ok",
+                            summary="키가 설정돼 있어요. 실제 호출은 하지 않았어요.")
         checks = [results[s] for s in sources if s in results]
         tally = Counter(c.status for c in checks)
-        ok, err, off = tally["ok"], tally["error"], tally["off"]
+        ok, warn, err, off = tally["ok"], tally["warn"], tally["error"], tally["off"]
         failed_codes = {c.code for c in checks if c.status == "error"}
-        fix = next((text for code, text in FIX_BY_CODE if code in failed_codes), None)
-        if failed_codes == {"UPSTREAM_AUTH"} and ok:
-            fix = AUTH_PARTIAL_FIX
+        if "UPSTREAM_AUTH" in failed_codes:
+            fix: str | None = AUTH_PARTIAL_FIX if (ok and env == "DATA_GO_KR_SERVICE_KEY") else KEY_AUTH_FIX.get(env)
+        else:
+            fix = next((text for code, text in FIX_BY_CODE if code in failed_codes), None)
         status: CheckStatus
-        if err == 0 and ok:
-            status = "ok"
-            summary = f"{ok}개 모두 응답해요." if not off else f"호출한 {ok}개가 모두 응답해요. {off}개는 경로 설정 전이에요."
+        if err == 0 and (ok or warn):
+            status = "warn" if warn else "ok"
+            summary = f"{ok + warn}개 모두 인증을 통과했어요." if not off else f"호출한 {ok + warn}개가 인증을 통과했어요. {off}개는 경로 설정 전이에요."
+            if warn:
+                summary += f" {warn}개는 호출 한도 초과예요."
             hint = OPERATIONS_FIX if off else None
-        elif err and ok:
-            status, summary, hint = "warn", f"{ok}개는 응답하고 {err}개는 실패했어요.", fix
+        elif err and (ok or warn):
+            status, summary, hint = "warn", f"{ok + warn}개는 응답하고 {err}개는 실패했어요.", fix
         elif err:
             status, summary, hint = "error", f"호출한 {err}개가 모두 실패했어요.", fix
         else:
             status, summary, hint = "off", f"{off}개 모두 경로 설정 전이라 호출하지 않았어요.", OPERATIONS_FIX
-        return KeyCheck(env=env, name=name, configured=configured, status=status, summary=public_note + summary,
-                        hint=hint, sources=checks)
+        return KeyCheck(env=env, name=name, configured=True, status=status, summary=summary, hint=hint, sources=checks)

@@ -3,9 +3,6 @@
 실행:
     uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
 
-권장 로컬 실행 명령:
-    uvicorn app.main:app --host 127.0.0.1 --port 8000
-
 미들웨어 순서(바깥 → 안쪽):
     RequestContext → TrustedHost → CORS → BodySizeLimit → SecurityHeaders → SlowAPI → 라우터
 """

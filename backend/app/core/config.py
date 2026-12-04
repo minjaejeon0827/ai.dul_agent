@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     rate_limit_integrations: str = "6/minute"  # 「연동 상태」 점검은 Open API 를 실제로 부르므로 낮게
     # 운영(production)에서 「연동 상태」 탭을 볼 수 있는 계정(콤마 구분). 개발·테스트에서는 로그인한 모든 계정이 볼 수 있음
     ops_usernames: str = ""
+    # 「연동 상태」의 MCP stdio 실행 점검(FastAPI 가 MCP 서버를 잠깐 띄워 도구 목록·FastAPI 왕복 확인).
+    # 비우면 개발에서만 켜고, 테스트·운영에서는 끕니다.
+    mcp_check: bool | None = None
+    mcp_check_timeout_s: float = 25.0
     login_max_failures: int = 5
     login_lock_minutes: int = 10
 
@@ -171,6 +175,17 @@ class Settings(BaseSettings):
         """서비스 간 호출용 API 키 집합."""
         raw = self.api_keys.get_secret_value()
         return {k.strip() for k in raw.split(",") if k.strip()}
+
+    @field_validator("mcp_check", mode="before")
+    @classmethod
+    def _empty_means_auto(cls, value: object) -> object:
+        """``MCP_CHECK=`` 처럼 값이 비어 있으면 '자동(개발에서만)'으로 봅니다."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def mcp_check_enabled(self) -> bool:
+        """MCP stdio 실행 점검을 할지."""
+        return self.mcp_check if self.mcp_check is not None else self.env == "development"
 
     @property
     def ops_usernames_set(self) -> set[str]:

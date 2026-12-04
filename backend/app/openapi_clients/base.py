@@ -28,14 +28,31 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.errors import ServiceError
-from app.openapi_clients.xml_json import (AUTH_ERROR_CODES, GATEWAY_ERROR_HINTS, XmlConversionError, extract_items,
-                                          gateway_error, xml_to_json)
+from app.openapi_clients.xml_json import (
+    AUTH_ERROR_CODES,
+    GATEWAY_ERROR_HINTS,
+    XmlConversionError,
+    classify_result,
+    extract_items,
+    gateway_error,
+    looks_like_html,
+    result_header,
+    xml_to_json,
+)
 
 logger = logging.getLogger(__name__)
 
 ALLOWED_HOSTS = {"kosis.kr", "apis.data.go.kr", "api.odcloud.kr", "www.career.go.kr", "open.easylaw.go.kr"}
 MAX_RESPONSE_BYTES = 5 * 1024 * 1024
-SAFE_VALUE = re.compile(r"^[0-9A-Za-z가-힣ㄱ-ㅎ\s_\-.,·()]{1,60}$")
+SAFE_VALUE = re.compile(r"^[0-9A-Za-z가-힣ㄱ-ㅎ\s_\-.,·()*]{1,60}$")
+
+# 결과 종류 → (오류 코드, 고치는 방법). 'nodata' 는 오류가 아니라 0건입니다.
+RESULT_ERRORS: dict[str, tuple[str, str]] = {
+    "auth": ("UPSTREAM_AUTH", "인증키 값과 이 API 활용신청(승인) 여부를 확인하세요."),
+    "param": ("UPSTREAM_PARAM", "요청변수(필수 항목·값 형식)를 확인하세요."),
+    "quota": ("UPSTREAM_QUOTA", "호출 한도를 넘었어요. 잠시 뒤 다시 호출하세요."),
+    "error": ("UPSTREAM_ERROR", "기관 서버가 오류를 돌려줬어요. 잠시 뒤 다시 호출하세요."),
+}
 
 
 @dataclass
@@ -91,6 +108,7 @@ class OpenApiClient(ABC):
     title: str = ""
     allowed_params: dict[str, re.Pattern[str]] = {}
     license_note: str = ""
+    accept: str = "application/json, application/xml;q=0.9"
 
     def __init__(self, api_key: str, timeout_s: float, cache: TTLCache, operations: dict[str, str],
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
@@ -127,15 +145,45 @@ class OpenApiClient(ABC):
     def build_request(self, params: dict[str, str]) -> tuple[str, dict[str, str]]:
         """(URL, 쿼리 파라미터)를 만듭니다. URL 은 반드시 허용 호스트여야 합니다."""
 
+    def build_headers(self) -> dict[str, str]:
+        """추가 요청 헤더(헤더로 인증키를 받는 API 용). 기본은 없음."""
+        return {}
+
     def normalize(self, data: dict[str, Any]) -> tuple[list[dict], int | None]:
-        """기본 정규화(data.go.kr 표준 응답)."""
-        items, total, code = extract_items(data)
-        if code == "03":  # NODATA_ERROR: 조건에 맞는 자료가 없음 → 오류가 아니라 0건
+        """기본 정규화(data.go.kr 표준 응답: response/header/body/items/item)."""
+        items, total, _ = extract_items(data)
+        code, message = result_header(data)
+        if self.raise_for_result(code, message):
             return [], 0
-        if code not in (None, "00", "0", "INFO-000"):
-            hint = GATEWAY_ERROR_HINTS.get(str(code).zfill(2), "")
-            raise ServiceError(502, "UPSTREAM_ERROR", f"{self.title} 응답 오류 코드 {code}. {hint}".strip())
         return items, total
+
+    def raise_for_result(self, code: Any, message: Any, kind: str | None = None) -> bool:
+        """제공기관 결과코드를 판별합니다.
+
+        Args:
+            code: 결과코드.
+            message: 기관 메시지.
+            kind: 기관 문서에 정해진 종류(있으면 우선). 없으면 ``classify_result`` 로 판별.
+
+        Returns:
+            True = '데이터 없음'(0건, 오류 아님), False = 정상.
+
+        Raises:
+            ServiceError: 인증(UPSTREAM_AUTH)·요청변수(UPSTREAM_PARAM)·한도(UPSTREAM_QUOTA)·그 밖(UPSTREAM_ERROR).
+        """
+        kind = kind or classify_result(code, message)
+        if kind == "ok":
+            return False
+        if kind == "nodata":
+            return True
+        err_code, fix = RESULT_ERRORS[kind]
+        msg = self._clean(message)
+        shown = f"{msg}({code})" if msg and code not in (None, "") else (msg or f"결과코드 {code}")
+        raise ServiceError(502, err_code, f"{self.title}: {shown}. {fix}")
+
+    def _clean(self, text: Any, limit: int = 120) -> str:
+        """기관 메시지를 화면에 보여 줄 수 있게 다듬습니다(제어문자·꺾쇠 제거, 키 가림, 길이 제한)."""
+        return self._mask(re.sub(r"[<>\x00-\x1f]", " ", str(text or ""))).strip()[:limit]
 
     def _mask(self, text: str) -> str:
         """응답·오류 문구에 인증키가 섞여 나오지 않게 가립니다."""
@@ -144,22 +192,52 @@ class OpenApiClient(ABC):
         return text
 
     def _upstream_reason(self, response: httpx.Response) -> str:
-        """HTTP 오류 응답 본문에서 짧은 사유를 뽑습니다(키 가림, 120자 제한)."""
+        """오류 응답 본문에서 짧은 사유를 뽑습니다(키 가림, 120자 제한)."""
         try:
             body = response.content.lstrip()[:4000]
+            if not body or looks_like_html(body):
+                return ""
             if body.startswith(b"<"):
-                gw = gateway_error(xml_to_json(body))
+                data = xml_to_json(body)
+                gw = gateway_error(data)
                 if gw:
                     return f"{gw[1] or 'GATEWAY_ERROR'}({gw[0]}) {GATEWAY_ERROR_HINTS.get(gw[0], '')}".strip()
-                return ""
-            data = json.loads(body.decode("utf-8", "ignore") or "{}")
+                code, msg = result_header(data)
+                return self._clean(f"{msg}({code})" if msg else "")
+            try:
+                data = json.loads(body.decode("utf-8", "ignore"))
+            except ValueError:
+                # 'Unauthorized' 같은 4xx 평문만 보여 줍니다. 5xx 평문에는 기관 내부 정보(스택 등)가 섞일 수 있어 숨깁니다.
+                return self._clean(body.decode("utf-8", "ignore"), 80) if response.status_code < 500 else ""
             if isinstance(data, dict):
-                for key in ("msg", "message", "errMsg", "resultMsg", "error"):
+                for key in ("msg", "message", "errMsg", "resultMsg", "ERROR_REASON", "error", "returnAuthMsg"):
                     if data.get(key):
-                        return self._mask(re.sub(r"[<>\x00-\x1f]", "", str(data[key])))[:120]
+                        return self._clean(data[key])
+                code, msg = result_header(data)
+                return self._clean(msg)
             return ""
         except Exception:  # noqa: BLE001 — 사유 추출 실패는 무시(상태 코드만 안내)
             return ""
+
+    def _http_error(self, response: httpx.Response) -> ServiceError:
+        """HTTP 상태 코드를 오류 종류로 바꿉니다. 401·403 은 인증 오류로 봅니다."""
+        status = response.status_code
+        reason = self._upstream_reason(response)
+        kind = classify_result(None, reason) if reason else "error"
+        if status in (401, 403) or kind == "auth":
+            code, fix = "UPSTREAM_AUTH", "인증키가 거부됐어요. 키 값과 활용신청 승인 여부를 확인하세요."
+        elif status == 429 or kind == "quota":
+            code, fix = "UPSTREAM_QUOTA", "호출 한도를 넘었어요. 잠시 뒤 다시 호출하세요."
+        elif status == 400 or kind == "param":
+            code, fix = "UPSTREAM_PARAM", "요청변수(필수 항목·값 형식)를 확인하세요."
+        elif 300 <= status < 400:
+            code, fix = "UPSTREAM_HTTP", "다른 주소로 옮기라는 응답이에요. 호출 주소가 바뀌었거나 인증이 거부됐을 수 있어요."
+        elif status == 404:
+            code, fix = "UPSTREAM_HTTP", "호출 주소(상세기능 경로)를 찾을 수 없어요."
+        else:
+            code, fix = "UPSTREAM_HTTP", "기관 서버 오류예요. 잠시 뒤 다시 호출하세요."
+        detail = f" — {reason}" if reason else ""
+        return ServiceError(502, code, f"{self.title} HTTP {status}{detail}. {fix}")
 
     async def fetch(self, params: dict[str, Any], use_cache: bool = True) -> OpenApiResult:
         """템플릿 메서드: 검증 → 요청 → 파싱 → XML→JSON → 정규화.
@@ -185,23 +263,31 @@ class OpenApiClient(ABC):
         try:
             async with httpx.AsyncClient(timeout=self.timeout_s, follow_redirects=False,
                                          transport=self._transport) as client:
-                response = await client.get(url, params=query, headers={"Accept": "application/json, application/xml"})
+                response = await client.get(url, params=query, headers={"Accept": self.accept, **self.build_headers()})
             if len(response.content) > MAX_RESPONSE_BYTES:
                 raise ServiceError(502, "UPSTREAM_TOO_LARGE", "응답이 너무 큽니다.")
-            if response.status_code >= 400:
-                reason = self._upstream_reason(response)
-                raise ServiceError(502, "UPSTREAM_HTTP",
-                                   f"{self.title} HTTP {response.status_code}" + (f" — {reason}" if reason else ""))
+            if response.status_code >= 300:
+                raise self._http_error(response)
             body = response.content.lstrip()
+            if looks_like_html(body):
+                raise ServiceError(502, "UPSTREAM_FORMAT", f"{self.title}: JSON·XML 대신 웹페이지(HTML)가 왔어요. "
+                                                           "호출 주소가 바뀌었거나 인증키가 거부됐을 수 있어요.")
             if body.startswith(b"<"):
                 data, fmt = xml_to_json(body), "xml"  # XML TO JSON 필수 변환
             else:
-                data, fmt = response.json(), "json"
+                try:
+                    data, fmt = json.loads(body.decode(response.encoding or "utf-8", "replace")), "json"
+                except ValueError as exc:
+                    snippet = self._clean(body.decode("utf-8", "ignore"), 80)
+                    kind = classify_result(None, snippet)
+                    err = "UPSTREAM_AUTH" if kind == "auth" else "UPSTREAM_FORMAT"
+                    raise ServiceError(502, err, f"{self.title}: JSON·XML 이 아닌 응답이에요 — {snippet}") from exc
             if isinstance(data, list):
                 data = {"data": data}
             gw = gateway_error(data)  # 인증키·활용신청 오류는 HTTP 200 + 별도 XML 형식으로 오는 경우가 많음
             if gw:
-                code = "UPSTREAM_AUTH" if gw[0] in AUTH_ERROR_CODES else "UPSTREAM_ERROR"
+                code = ("UPSTREAM_AUTH" if gw[0] in AUTH_ERROR_CODES else "UPSTREAM_QUOTA" if gw[0] in {"22", "23"}
+                        else "UPSTREAM_PARAM" if gw[0] in {"10", "11"} else "UPSTREAM_ERROR")
                 raise ServiceError(502, code, f"{self.title}: {gw[1] or 'GATEWAY_ERROR'}({gw[0]}) "
                                               f"{GATEWAY_ERROR_HINTS.get(gw[0], '')}".strip())
             items, total = self.normalize(data)

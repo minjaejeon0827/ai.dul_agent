@@ -8,6 +8,7 @@ import {
   type IntegrationReport,
   type KeyCheck,
   type SourceCheck,
+  type SubCheck,
 } from "../api";
 
 // 점검 전에도 무엇을 점검하는지 보이도록 이름을 미리 적어 둡니다(서버 응답의 name 과 같은 문구).
@@ -16,12 +17,14 @@ const COMPONENTS: { id: ComponentCheck["id"]; name: string }[] = [
   { id: "database", name: "MySQL 데이터베이스" },
   { id: "redis", name: "Redis 세션 저장소" },
   { id: "celery", name: "Celery 작업 워커" },
+  { id: "mcp", name: "MCP 서버" },
+  { id: "crawler", name: "웹크롤러(Selenium·BS4)" },
 ];
 const KEYS: { env: string; name: string }[] = [
   { env: "DATA_GO_KR_SERVICE_KEY", name: "공공데이터포털 인증키" },
   { env: "KOSIS_API_KEY", name: "KOSIS 국가통계포털 인증키" },
   { env: "CAREERNET_API_KEY", name: "커리어넷 인증키" },
-  { env: "EASYLAW_API_KEY", name: "생활법령 인증키" },
+  { env: "EASYLAW_API_KEY", name: "생활법령 공동활용 인증키" },
 ];
 
 export const STATUS_LABEL: Record<CheckStatus, string> = {
@@ -58,8 +61,8 @@ export function IntegrationsPage({ api, onUnauthorized }: { api: ApiClient; onUn
         <div>
           <h1 className="page-title">연동 상태</h1>
           <p className="page-lede">
-            버튼을 한 번 누르면 FastAPI, MySQL, Redis, Celery와 공공 Open API 인증키가 제대로 이어져 있는지 확인해요. Open API는
-            기관 서버에 1건씩 실제로 물어봐요.
+            버튼을 한 번 누르면 FastAPI, MySQL, Redis, Celery, MCP 서버, 웹크롤러와 공공 Open API 인증키가 제대로 이어져 있는지
+            확인해요. Open API는 기관 서버에 1건씩 실제로 물어보고, MCP 서버는 잠깐 실행해서 도구 목록을 받아 봐요.
           </p>
           <div className="status-run">
             <button type="button" className="button button--ink" onClick={() => void runCheck()} disabled={running}>
@@ -79,7 +82,7 @@ export function IntegrationsPage({ api, onUnauthorized }: { api: ApiClient; onUn
         {running ? "점검하는 중이에요." : phase.kind === "done" ? `점검을 마쳤어요. ${stampText(phase.report).join(" ")}` : ""}
       </p>
       {running && (
-        <p className="hint status-wait">Open API는 기관 서버의 응답을 기다리느라 최대 10초쯤 걸려요.</p>
+        <p className="hint status-wait">기관 서버 응답과 MCP 서버 실행을 기다리느라 최대 20초쯤 걸려요.</p>
       )}
       {phase.kind === "failed" && (
         <p className="notice notice--error" role="alert">
@@ -124,12 +127,34 @@ function ComponentRow({ item }: { item: ComponentCheck }) {
       </h3>
       <p className="check__summary">{item.summary}</p>
       {item.hint && <Hint text={item.hint} />}
+      {item.checks && item.checks.length > 0 && (
+        <ul className="subchecks" aria-label={`${item.name} 세부 점검`}>
+          {item.checks.map((c) => (
+            <SubCheckRow key={c.label} item={c} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function SubCheckRow({ item }: { item: SubCheck }) {
+  return (
+    <li className={`source source--${item.status}`}>
+      <Mark status={item.status} small />
+      <div>
+        <p className="source__title">
+          {item.label}
+          <span className="visually-hidden">: {STATUS_LABEL[item.status]}</span>
+        </p>
+        <p className="source__summary">{item.summary}</p>
+      </div>
     </li>
   );
 }
 
 function KeyRow({ item }: { item: KeyCheck }) {
-  const keyState = item.configured ? "키 설정됨" : item.env === "EASYLAW_API_KEY" ? "키 없음(공개 호출)" : "키 비어 있음";
+  const keyState = item.configured ? "키 설정됨" : "키 비어 있음";
   return (
     <li className="check">
       <Mark status={item.status} />
@@ -191,7 +216,7 @@ function PendingRow({ name, env }: { name: string; env?: string }) {
 
 /** 고치는 방법. 끝에 붙은 실행 명령(celery …)은 복사하기 쉽게 따로 보여 줍니다. */
 function Hint({ text }: { text: string }) {
-  const match = /^(.*?):\s((?:celery|docker|python|uvicorn) .+)$/.exec(text);
+  const match = /^(.*?):\s((?:celery|docker|python|uvicorn|pip) .+)$/.exec(text);
   return (
     <p className="check__hint">
       <strong>고치는 방법</strong>

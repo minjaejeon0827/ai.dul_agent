@@ -16,7 +16,7 @@ from app.openapi_clients.clients import (
     ALL_CLIENTS,
     DEFAULT_OPERATIONS,
     CareerNetClient,
-    EasyLawSearchClient,
+    EasyLawClient,
     KosisClient,
 )
 
@@ -24,16 +24,20 @@ logger = logging.getLogger(__name__)
 
 DATA_GO_KR_ENV = "DATA_GO_KR_SERVICE_KEY"
 # 전용 키를 쓰는 소스. 나머지는 모두 공공데이터포털(data.go.kr) 키 하나를 함께 씁니다.
+# 생활법령 3종(검색·백문백답·분류검색)은 '생활법령 공동활용센터(open.easylaw.go.kr)' 키를 SERVICE-KEY 헤더로 보냅니다.
 _DEDICATED_KEY_ENV: dict[type[OpenApiClient], str] = {
     KosisClient: "KOSIS_API_KEY",
     CareerNetClient: "CAREERNET_API_KEY",
-    EasyLawSearchClient: "EASYLAW_API_KEY",
+    EasyLawClient: "EASYLAW_API_KEY",
 }
 
 
 def key_env_for(cls: type[OpenApiClient]) -> str:
-    """클라이언트 클래스가 쓰는 인증키 환경변수 이름."""
-    return _DEDICATED_KEY_ENV.get(cls, DATA_GO_KR_ENV)
+    """클라이언트 클래스가 쓰는 인증키 환경변수 이름(상속 관계까지 확인)."""
+    for base, env in _DEDICATED_KEY_ENV.items():
+        if issubclass(cls, base):
+            return env
+    return DATA_GO_KR_ENV
 
 
 class OpenApiRegistry:
@@ -50,10 +54,8 @@ class OpenApiRegistry:
         self.key_env: dict[str, str] = {}
         for cls in ALL_CLIENTS:
             env = key_env_for(cls)
-            key = getattr(settings, env.lower()).get_secret_value()
-            if cls is EasyLawSearchClient:
-                key = key or "public"  # 생활법령 검색은 키 없이도 공개 호출 가능
-            elif env == DATA_GO_KR_ENV and "%" in key:
+            key = getattr(settings, env.lower()).get_secret_value().strip().strip('"').strip("'")
+            if "%" in key:
                 # 'Encoding' 키(%2B·%3D 포함)를 넣어도 동작하도록 한 번 풀어 둡니다.
                 # httpx 가 쿼리를 다시 인코딩하므로 원본(Decoding) 키로 보내야 이중 인코딩이 안 됩니다.
                 key = unquote(key)

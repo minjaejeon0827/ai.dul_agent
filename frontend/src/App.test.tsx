@@ -75,6 +75,23 @@ const REPORT = {
       summary: "워커 1개는 켜져 있지만, FastAPI가 워커보다 먼저 켜져서 FastAPI 안에서 처리하고 있어요.",
       hint: "backend 폴더에서 워커를 켠 뒤 FastAPI를 다시 시작하세요: celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=solo",
       latency_ms: null, facts: { workers: 1 },
+      checks: [
+        { label: "브로커 Redis 127.0.0.1:6379/1", status: "ok", summary: "응답 2ms." },
+        { label: "워커", status: "ok", summary: "1개 응답 (celery@PC)" },
+      ],
+    },
+    {
+      id: "mcp", name: "MCP 서버", status: "ok", summary: "stdio 실행 점검 통과: 도구 11개, MCP → FastAPI 왕복 성공.",
+      hint: null, latency_ms: null, facts: {},
+      checks: [
+        { label: "서비스 키 AIDUL_MCP_API_KEY", status: "ok", summary: "FastAPI 의 API_KEYS 에 있는 키예요." },
+        { label: "HTTP 모드 http://127.0.0.1:8765/mcp", status: "off", summary: "켜져 있지 않아요." },
+      ],
+    },
+    {
+      id: "crawler", name: "웹크롤러(Selenium·BS4)", status: "ok", summary: "마지막 수집 12-04 17:08: 후보 22건, Selenium 1쪽·정적 2쪽.",
+      hint: null, latency_ms: null, facts: {},
+      checks: [{ label: "Selenium", status: "ok", summary: "헤드리스 크롬으로 1쪽 수집" }],
     },
   ],
   openapi: [
@@ -88,7 +105,7 @@ const REPORT = {
     },
     { env: "KOSIS_API_KEY", name: "KOSIS 국가통계포털 인증키", configured: false, status: "off", summary: "키가 비어 있어요.", hint: "backend/.env 에 KOSIS_API_KEY 값을 넣고 FastAPI를 다시 시작하세요.", sources: [] },
     { env: "CAREERNET_API_KEY", name: "커리어넷 인증키", configured: true, status: "ok", summary: "1개 모두 응답해요.", hint: null, sources: [] },
-    { env: "EASYLAW_API_KEY", name: "생활법령 인증키", configured: false, status: "ok", summary: "키 없이 공개 주소로 호출해요. 1개 모두 응답해요.", hint: null, sources: [] },
+    { env: "EASYLAW_API_KEY", name: "생활법령 공동활용 인증키", configured: false, status: "off", summary: "키가 비어 있어요.", hint: "backend/.env 에 EASYLAW_API_KEY 값을 넣고 FastAPI를 다시 시작하세요.", sources: [] },
   ],
 };
 
@@ -105,7 +122,7 @@ describe("연동 상태 탭", () => {
     const integrationStatus = vi.fn().mockResolvedValue(REPORT);
     render(<App api={signedInApi({ me, integrationStatus })} />);
     fireEvent.click(await screen.findByRole("tab", { name: /연동 상태/ }));
-    expect(screen.getAllByText("아직 점검하지 않았어요.")).toHaveLength(8);
+    expect(screen.getAllByText("아직 점검하지 않았어요.")).toHaveLength(10);
 
     fireEvent.click(screen.getByRole("button", { name: "연동 점검하기" }));
     await waitFor(() => expect(screen.getByText("확인 필요", { selector: ".stamp__word" })).toBeTruthy());
@@ -113,7 +130,9 @@ describe("연동 상태 탭", () => {
     expect(screen.getByText("2곳")).toBeTruthy();
     expect(screen.getByText("celery -A app.tasks.celery_app.celery_app worker --loglevel=INFO --pool=solo")).toBeTruthy();
     expect(screen.getByText("SERVICE_KEY_IS_NOT_REGISTERED_ERROR(30)")).toBeTruthy();
-    expect(screen.getByText("키 없음(공개 호출)", { exact: false })).toBeTruthy();
+    expect(screen.getByText("서비스 키 AIDUL_MCP_API_KEY")).toBeTruthy();
+    expect(screen.getByRole("list", { name: "웹크롤러(Selenium·BS4) 세부 점검" })).toBeTruthy();
+    expect(screen.getByText("헤드리스 크롬으로 1쪽 수집")).toBeTruthy();
     expect(screen.getByRole("button", { name: "다시 점검하기" })).toBeTruthy();
     expect(screen.queryByText("아직 점검하지 않았어요.")).toBeNull();
   });
